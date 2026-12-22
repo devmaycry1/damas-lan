@@ -13,9 +13,10 @@ import org.springframework.stereotype.Service;
 import java.security.SecureRandom;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 @Service
 public class RoomService {
@@ -93,10 +94,22 @@ public class RoomService {
         }
     }
 
-    public RoomResponse applyMove(String rawCode, RoomMoveRequest request) {
-        Room room = getRoomOrThrow(rawCode);
-
+    public void applyMove(
+            String rawCode,
+            RoomMoveRequest request,
+            Consumer<RoomResponse> broadcast
+    ) {
+        long startedAtNanos = System.nanoTime();
+        String code = normalizeCode(rawCode);
+        long cacheLookupStartedAtNanos = System.nanoTime();
+        Room room = rooms.get(code);
+        boolean cacheHit = room != null;
+        if (!cacheHit) {
+            room = rooms.computeIfAbsent(code, this::loadRoomFromDatabase);
+        }
+        long cacheLookupNanos = System.nanoTime() - cacheLookupStartedAtNanos;
         synchronized (room) {
+            long validationStartedAtNanos = System.nanoTime();
             PieceColor playerColor = room.getColorForToken(request.playerToken())
                     .orElseThrow(() -> new IllegalArgumentException("Jogador não autorizado nesta sala."));
 
@@ -105,10 +118,26 @@ public class RoomService {
             }
 
             Move move = room.getGame().applyMove(request.from().toPosition(), request.to().toPosition());
+            long validationNanos = System.nanoTime() - validationStartedAtNanos;
 
+            long dtoStartedAtNanos = System.nanoTime();
             RoomResponse response = RoomResponse.publicState(room);
+            long dtoNanos = System.nanoTime() - dtoStartedAtNanos;
+
+            broadcast.accept(response);
+
+            long totalToBroadcastNanos = System.nanoTime() - startedAtNanos;
+            System.out.printf(
+                    "[move-diagnostic] room=%s cache=%s cacheLookupMs=%.3f "
+                            + "validateApplyMs=%.3f dtoMs=%.3f totalToBroadcastMs=%.3f%n",
+                    code,
+                    cacheHit ? "hit" : "miss",
+                    cacheLookupNanos / 1_000_000.0,
+                    validationNanos / 1_000_000.0,
+                    dtoNanos / 1_000_000.0,
+                    totalToBroadcastNanos / 1_000_000.0
+            );
             persistAsync(room, playerColor, move);
-            return response;
         }
     }
 
@@ -141,7 +170,10 @@ public class RoomService {
     }
 
     private void persistAsync(Room room, PieceColor playerColor, Move move) {
-        RoomPersistenceService.RoomSnapshot snapshot = createSnapshot(room, playerColor, move);
+        queuePersistence(room, createSnapshot(room, playerColor, move));
+    }
+
+    private void queuePersistence(Room room, RoomPersistenceService.RoomSnapshot snapshot) {
         CompletableFuture<Void> persistence = roomPersistenceService.persistAsync(snapshot);
         if (snapshot.status() == GameStatus.FINISHED) {
             persistence.thenRun(() -> rooms.remove(snapshot.roomCode(), room));
@@ -174,7 +206,7 @@ public class RoomService {
                 game.getCurrentTurn(),
                 game.getStatus(),
                 game.getWinner(),
-                boardJsonConverter.toJson(game.getBoard()),
+                game.getBoard().copy(),
                 game.getMoveHistory().size(),
                 moveSnapshot
         );

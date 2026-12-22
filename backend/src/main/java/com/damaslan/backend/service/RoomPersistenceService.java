@@ -1,5 +1,6 @@
 package com.damaslan.backend.service;
 
+import com.damaslan.backend.game.Board;
 import com.damaslan.backend.game.GameStatus;
 import com.damaslan.backend.game.PieceColor;
 import com.damaslan.backend.model.MoveHistoryModel;
@@ -20,13 +21,16 @@ public class RoomPersistenceService {
 
     private final RoomRepository roomRepository;
     private final MoveHistoryRepository moveHistoryRepository;
+    private final BoardJsonConverter boardJsonConverter;
 
     public RoomPersistenceService(
             RoomRepository roomRepository,
-            MoveHistoryRepository moveHistoryRepository
+            MoveHistoryRepository moveHistoryRepository,
+            BoardJsonConverter boardJsonConverter
     ) {
         this.roomRepository = roomRepository;
         this.moveHistoryRepository = moveHistoryRepository;
+        this.boardJsonConverter = boardJsonConverter;
     }
 
     @Transactional
@@ -62,7 +66,7 @@ public class RoomPersistenceService {
         room.setCurrentTurn(snapshot.currentTurn());
         room.setStatus(snapshot.status());
         room.setWinner(snapshot.winner());
-        room.setBoardJson(snapshot.boardJson());
+        room.setBoardJson(boardJsonConverter.toJson(snapshot.board()));
         roomRepository.save(room);
 
         if (snapshot.move() != null) {
@@ -87,7 +91,7 @@ public class RoomPersistenceService {
             PieceColor currentTurn,
             GameStatus status,
             PieceColor winner,
-            String boardJson,
+            Board board,
             int moveCount,
             MoveSnapshot move
     ) {

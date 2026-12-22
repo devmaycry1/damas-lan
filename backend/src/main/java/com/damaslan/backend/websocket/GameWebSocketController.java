@@ -1,7 +1,6 @@
 package com.damaslan.backend.websocket;
 
 import com.damaslan.backend.dto.RoomMoveRequest;
-import com.damaslan.backend.dto.RoomResponse;
 import com.damaslan.backend.service.RoomService;
 import jakarta.validation.Valid;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -30,8 +29,14 @@ public class GameWebSocketController {
     ) {
         String normalizedCode = roomCode.trim().toUpperCase();
         try {
-            RoomResponse updatedRoom = roomService.applyMove(normalizedCode, request);
-            messagingTemplate.convertAndSend("/topic/room/" + normalizedCode, updatedRoom);
+            roomService.applyMove(
+                    normalizedCode,
+                    request,
+                    updatedRoom -> messagingTemplate.convertAndSend(
+                            "/topic/room/" + normalizedCode,
+                            updatedRoom
+                    )
+            );
         } catch (IllegalArgumentException | IllegalStateException ex) {
             messagingTemplate.convertAndSend(
                     "/topic/room/" + normalizedCode + "/errors",
