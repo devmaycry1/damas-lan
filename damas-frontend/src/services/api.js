@@ -18,19 +18,20 @@ async function request(path, options = {}) {
     return data;
 }
 
-export function fetchGame() {
-    return request('/game');
-}
-
-export function sendMove(from, to) {
-    return request('/game/moves', {
+export function createRoom(nickname) {
+    return request('/rooms', {
         method: 'POST',
-        body: JSON.stringify({from, to}),
+        body: JSON.stringify({nickname}),
     });
 }
 
-export function resetGame() {
-    return request('/game/reset', {
+export function joinRoom(roomCode, nickname) {
+    return request(`/rooms/${roomCode.trim().toUpperCase()}/join`, {
         method: 'POST',
+        body: JSON.stringify({nickname}),
     });
+}
+
+export function fetchRoom(roomCode) {
+    return request(`/rooms/${roomCode.trim().toUpperCase()}`);
 }

@@ -7,7 +7,7 @@ function App() {
         <BrowserRouter>
             <Routes>
                 <Route path="/" element={<Home/>}/>
-                <Route path="/game" element={<Game/>}/>
+                <Route path="/room/:roomCode" element={<Game/>}/>
                 <Route path="*" element={<Navigate to="/" replace/>}/>
             </Routes>
         </BrowserRouter>

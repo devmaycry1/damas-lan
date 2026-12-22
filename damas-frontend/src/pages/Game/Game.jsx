@@ -1,54 +1,115 @@
-import {useEffect, useMemo, useState} from 'react';
-import {Alert, Button, Chip, CircularProgress, Paper, Typography} from '@mui/material';
-import {useNavigate} from 'react-router-dom';
-import Board from '../../components/Board/Board.jsx';
-import {fetchGame, resetGame, sendMove} from '../../services/api.js';
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {
+    Alert,
+    Button,
+    Chip,
+    CircularProgress,
+    Paper,
+    Typography,
+} from '@mui/material';
+import {useNavigate, useParams} from 'react-router-dom';
+import Board from '../../components/Board/Board';
+import {fetchRoom} from '../../services/api';
+import {createRoomSocket, sendRoomMove} from '../../services/socket';
 import styles from './Game.module.css';
 
 function Game() {
+    const {roomCode} = useParams();
     const navigate = useNavigate();
-    const [game, setGame] = useState(null);
+    const socketRef = useRef(null);
+
+    const normalizedCode = (roomCode || '').trim().toUpperCase();
+    const session = useMemo(() => {
+        try {
+            const raw = sessionStorage.getItem(`damas_session_${normalizedCode}`);
+            return raw ? JSON.parse(raw) : null;
+        } catch {
+            return null;
+        }
+    }, [normalizedCode]);
+
+    const [room, setRoom] = useState(null);
     const [selectedSquare, setSelectedSquare] = useState(null);
+    const [connected, setConnected] = useState(false);
     const [loading, setLoading] = useState(true);
-    const [submitting, setSubmitting] = useState(false);
     const [feedback, setFeedback] = useState({
         severity: 'info',
-        text: 'Selecione uma peça clara para iniciar.',
+        text: 'Conectando à sala...',
     });
 
-    useEffect(() => {
-        loadGame();
-    }, []);
-
-    async function loadGame() {
-        setLoading(true);
-        try {
-            const data = await fetchGame();
-            setGame(data);
-            setSelectedSquare(null);
-            setFeedback({
+    function getStatusFeedback(roomData) {
+        const game = roomData.game;
+        if (game.status === 'WAITING') {
+            return {
                 severity: 'info',
-                text: getStatusMessage(data),
-            });
-        } catch (error) {
-            setFeedback({
-                severity: 'error',
-                text: `Não foi possível conectar ao servidor: ${error.message}`,
-            });
-        } finally {
-            setLoading(false);
+                text: `Aguardando o segundo jogador entrar com o código ${roomData.roomCode}.`,
+            };
         }
+        if (game.status === 'FINISHED') {
+            return {
+                severity: 'success',
+                text: `Fim de jogo! Vitória das peças ${game.winner === 'WHITE' ? 'claras' : 'escuras'}.`,
+            };
+        }
+        const isMyTurn = session?.playerColor === game.currentTurn;
+        return {
+            severity: 'info',
+            text: isMyTurn
+                ? 'É a sua vez! Selecione uma peça para jogar.'
+                : `Aguardando a jogada das peças ${game.currentTurn === 'WHITE' ? 'claras' : 'escuras'}.`,
+        };
     }
 
-    function getStatusMessage(data) {
-        if (data.status === 'FINISHED') {
-            return `Fim de jogo! Vitória das peças ${data.winner === 'WHITE' ? 'claras' : 'escuras'}.`;
+    useEffect(() => {
+        let active = true;
+
+        async function init() {
+            setLoading(true);
+            try {
+                const data = await fetchRoom(normalizedCode);
+                if (!active) return;
+                setRoom(data);
+                setFeedback(getStatusFeedback(data));
+            } catch (err) {
+                if (!active) return;
+                setFeedback({severity: 'error', text: err.message});
+            } finally {
+                if (active) setLoading(false);
+            }
         }
-        return `Vez das peças ${data.currentTurn === 'WHITE' ? 'claras' : 'escuras'}.`;
-    }
+
+        init();
+
+        const client = createRoomSocket({
+            roomCode: normalizedCode,
+            onConnect: () => setConnected(true),
+            onDisconnect: () => setConnected(false),
+            onRoomUpdate: (updatedRoom) => {
+                setRoom(updatedRoom);
+                setSelectedSquare(null);
+                setFeedback(getStatusFeedback(updatedRoom));
+            },
+            onError: (errorMsg) => {
+                setFeedback({severity: 'warning', text: errorMsg});
+            },
+        });
+
+        socketRef.current = client;
+
+        return () => {
+            active = false;
+            client.deactivate();
+        };
+    }, [normalizedCode]);
+
+    const game = room?.game;
+    const isMyTurn =
+        game?.status === 'IN_PROGRESS' &&
+        session?.playerColor &&
+        session.playerColor === game.currentTurn;
 
     const validTargets = useMemo(() => {
-        if (!game || !selectedSquare) return [];
+        if (!game || !selectedSquare || !isMyTurn) return [];
         return game.legalMoves
             .filter(
                 (move) =>
@@ -56,70 +117,65 @@ function Game() {
                     move.from.col === selectedSquare.col
             )
             .map((move) => move.to);
-    }, [game, selectedSquare]);
+    }, [game, selectedSquare, isMyTurn]);
 
-    async function handleSquareClick(row, col) {
-        if (!game || submitting || game.status !== 'IN_PROGRESS') return;
+    function handleSquareClick(row, col) {
+        if (!game || game.status !== 'IN_PROGRESS') return;
+
+        if (!session?.playerToken) {
+            setFeedback({
+                severity: 'warning',
+                text: 'Você está apenas observando esta sala.',
+            });
+            return;
+        }
+
+        if (!isMyTurn) {
+            setFeedback({
+                severity: 'warning',
+                text: 'Aguarde a sua vez de jogar.',
+            });
+            return;
+        }
 
         const clickedPiece = game.board[row][col];
 
-        // Se já há uma peça selecionada e clicou em uma casa vazia, envia a intenção ao backend
         if (selectedSquare && !clickedPiece) {
-            setSubmitting(true);
             try {
-                const updatedGame = await sendMove(selectedSquare, {row, col});
-                setGame(updatedGame);
-                setSelectedSquare(null);
-                setFeedback({
-                    severity: updatedGame.status === 'FINISHED' ? 'success' : 'info',
-                    text: getStatusMessage(updatedGame),
-                });
-            } catch (error) {
-                setFeedback({
-                    severity: 'warning',
-                    text: error.message,
-                });
-            } finally {
-                setSubmitting(false);
+                sendRoomMove(
+                    socketRef.current,
+                    normalizedCode,
+                    session.playerToken,
+                    selectedSquare,
+                    {row, col}
+                );
+            } catch (err) {
+                setFeedback({severity: 'error', text: err.message});
             }
             return;
         }
 
-        // Seleção de peça do jogador da vez
-        if (clickedPiece && clickedPiece.color === game.currentTurn) {
+        if (clickedPiece && clickedPiece.color === session.playerColor) {
             if (selectedSquare?.row === row && selectedSquare?.col === col) {
                 setSelectedSquare(null);
             } else {
                 setSelectedSquare({row, col});
             }
-            return;
-        }
-
-        if (clickedPiece) {
-            setFeedback({
-                severity: 'warning',
-                text: `Agora é a vez das peças ${game.currentTurn === 'WHITE' ? 'claras' : 'escuras'}.`,
-            });
         }
     }
 
-    async function handleReset() {
-        setSubmitting(true);
+    async function handleCopyCode() {
         try {
-            const updatedGame = await resetGame();
-            setGame(updatedGame);
-            setSelectedSquare(null);
+            await navigator.clipboard.writeText(normalizedCode);
+            setFeedback({
+                severity: 'success',
+                text: `Código ${normalizedCode} copiado!`,
+            });
+        } catch {
             setFeedback({
                 severity: 'info',
-                text: 'Partida reiniciada. Vez das peças claras.',
+                text: `Código da sala: ${normalizedCode}`,
             });
-        } catch (error) {
-            setFeedback({
-                severity: 'error',
-                text: `Erro ao reiniciar: ${error.message}`,
-            });
-        } finally {
-            setSubmitting(false);
         }
     }
 
@@ -127,46 +183,65 @@ function Game() {
         <main className={styles.container}>
             <div className={styles.header}>
                 <Button variant="text" onClick={() => navigate('/')}>
-                    ← Voltar
+                    ← Sair
                 </Button>
                 <Typography variant="h6" fontWeight={700}>
-                    Damas LAN
+                    Sala {normalizedCode}
                 </Typography>
-                <Button
-                    variant="outlined"
-                    size="small"
-                    onClick={handleReset}
-                    disabled={loading || submitting}
-                >
-                    Reiniciar
+                <Button variant="outlined" size="small" onClick={handleCopyCode}>
+                    Copiar Código
                 </Button>
             </div>
 
             {loading && <CircularProgress sx={{mt: 4}}/>}
 
-            {!loading && game && (
+            {!loading && room && game && (
                 <>
                     <Paper elevation={1} className={styles.statusBar}>
-                        <Typography variant="body2" fontWeight={600}>
-                            {game.status === 'FINISHED' ? 'Resultado:' : 'Vez atual:'}
-                        </Typography>
-                        <Chip
-                            label={
-                                game.status === 'FINISHED'
-                                    ? `Vencedor: ${game.winner === 'WHITE' ? 'Claras' : 'Escuras'}`
-                                    : game.currentTurn === 'WHITE'
+                        <div className={styles.statusRow}>
+                            <Typography variant="body2">
+                                <strong>Claras:</strong> {room.whiteNickname} &nbsp;|&nbsp;{' '}
+                                <strong>Escuras:</strong> {room.blackNickname || 'Aguardando...'}
+                            </Typography>
+                            <Chip
+                                label={connected ? 'Online' : 'Reconectando...'}
+                                color={connected ? 'success' : 'warning'}
+                                size="small"
+                                variant="outlined"
+                            />
+                        </div>
+
+                        <div className={styles.statusRow}>
+                            <Typography variant="body2">
+                                Você:{' '}
+                                <strong>
+                                    {session?.playerColor === 'WHITE'
                                         ? 'Peças Claras'
-                                        : 'Peças Escuras'
-                            }
-                            color={
-                                game.status === 'FINISHED'
-                                    ? 'success'
-                                    : game.currentTurn === 'WHITE'
-                                        ? 'default'
-                                        : 'primary'
-                            }
-                            size="small"
-                        />
+                                        : session?.playerColor === 'BLACK'
+                                            ? 'Peças Escuras'
+                                            : 'Observador'}
+                                </strong>
+                            </Typography>
+                            <Chip
+                                label={
+                                    game.status === 'WAITING'
+                                        ? 'Aguardando Jogador'
+                                        : game.status === 'FINISHED'
+                                            ? `Vencedor: ${game.winner === 'WHITE' ? 'Claras' : 'Escuras'}`
+                                            : game.currentTurn === 'WHITE'
+                                                ? 'Vez: Claras'
+                                                : 'Vez: Escuras'
+                                }
+                                color={
+                                    game.status === 'FINISHED'
+                                        ? 'success'
+                                        : game.currentTurn === 'WHITE'
+                                            ? 'default'
+                                            : 'primary'
+                                }
+                                size="small"
+                            />
+                        </div>
                     </Paper>
 
                     <Board

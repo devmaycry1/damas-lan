@@ -1,0 +1,50 @@
+import {Client} from '@stomp/stompjs';
+import SockJS from 'sockjs-client';
+
+const WS_URL = 'http://localhost:8080/ws';
+
+export function createRoomSocket({roomCode, onRoomUpdate, onError, onConnect, onDisconnect}) {
+    const normalizedCode = roomCode.trim().toUpperCase();
+
+    const client = new Client({
+        webSocketFactory: () => new SockJS(WS_URL),
+        reconnectDelay: 3000,
+        onConnect: () => {
+            client.subscribe(`/topic/room/${normalizedCode}`, (message) => {
+                const updatedRoom = JSON.parse(message.body);
+                onRoomUpdate?.(updatedRoom);
+            });
+
+            client.subscribe(`/topic/room/${normalizedCode}/errors`, (message) => {
+                const payload = JSON.parse(message.body);
+                onError?.(payload.error || 'Jogada inválida.');
+            });
+
+            onConnect?.();
+        },
+        onStompError: (frame) => {
+            onError?.(frame.headers?.message || 'Erro na conexão em tempo real.');
+        },
+        onWebSocketClose: () => {
+            onDisconnect?.();
+        },
+    });
+
+    client.activate();
+    return client;
+}
+
+export function sendRoomMove(client, roomCode, playerToken, from, to) {
+    if (!client || !client.connected) {
+        throw new Error('Conexão em tempo real não está ativa.');
+    }
+
+    client.publish({
+        destination: `/app/room/${roomCode.trim().toUpperCase()}/move`,
+        body: JSON.stringify({
+            playerToken,
+            from,
+            to,
+        }),
+    });
+}
