@@ -9,9 +9,10 @@ import {
 } from '@mui/material';
 import {useNavigate, useParams} from 'react-router-dom';
 import Board from '../../components/Board/Board';
-import {fetchRoom} from '../../services/api';
+import { fetchRoom, leaveRoom } from '../../services/api';
 import {createRoomSocket, sendRoomMove} from '../../services/socket';
 import styles from './Game.module.css';
+
 
 function Game() {
     const {roomCode} = useParams();
@@ -36,6 +37,18 @@ function Game() {
         severity: 'info',
         text: 'Conectando à sala...',
     });
+
+    async function handleLeave() {
+        if (session?.playerToken && game?.status === 'IN_PROGRESS') {
+            try {
+                await leaveRoom(normalizedCode, session.playerToken);
+            } catch {
+                // mesmo se falhar a chamada, permite sair da tela
+            }
+        }
+        sessionStorage.removeItem(`damas_session_${normalizedCode}`);
+        navigate('/');
+    }
 
     function getStatusFeedback(roomData) {
         const game = roomData.game;
@@ -182,7 +195,7 @@ function Game() {
     return (
         <main className={styles.container}>
             <div className={styles.header}>
-                <Button variant="text" onClick={() => navigate('/')}>
+                <Button variant="text" onClick={handleLeave}>
                     ← Sair
                 </Button>
                 <Typography variant="h6" fontWeight={700}>

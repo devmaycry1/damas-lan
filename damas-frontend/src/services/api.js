@@ -32,6 +32,13 @@ export function joinRoom(roomCode, nickname) {
     });
 }
 
+export function leaveRoom(roomCode, playerToken) {
+    return request(`/rooms/${roomCode.trim().toUpperCase()}/leave`, {
+        method: 'POST',
+        body: JSON.stringify({playerToken}),
+    });
+}
+
 export function fetchRoom(roomCode) {
     return request(`/rooms/${roomCode.trim().toUpperCase()}`);
 }
