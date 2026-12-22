@@ -99,17 +99,12 @@ public class RoomService {
             RoomMoveRequest request,
             Consumer<RoomResponse> broadcast
     ) {
-        long startedAtNanos = System.nanoTime();
         String code = normalizeCode(rawCode);
-        long cacheLookupStartedAtNanos = System.nanoTime();
         Room room = rooms.get(code);
-        boolean cacheHit = room != null;
-        if (!cacheHit) {
+        if (room == null) {
             room = rooms.computeIfAbsent(code, this::loadRoomFromDatabase);
         }
-        long cacheLookupNanos = System.nanoTime() - cacheLookupStartedAtNanos;
         synchronized (room) {
-            long validationStartedAtNanos = System.nanoTime();
             PieceColor playerColor = room.getColorForToken(request.playerToken())
                     .orElseThrow(() -> new IllegalArgumentException("Jogador não autorizado nesta sala."));
 
@@ -118,25 +113,10 @@ public class RoomService {
             }
 
             Move move = room.getGame().applyMove(request.from().toPosition(), request.to().toPosition());
-            long validationNanos = System.nanoTime() - validationStartedAtNanos;
 
-            long dtoStartedAtNanos = System.nanoTime();
             RoomResponse response = RoomResponse.publicState(room);
-            long dtoNanos = System.nanoTime() - dtoStartedAtNanos;
-
             broadcast.accept(response);
 
-            long totalToBroadcastNanos = System.nanoTime() - startedAtNanos;
-            System.out.printf(
-                    "[move-diagnostic] room=%s cache=%s cacheLookupMs=%.3f "
-                            + "validateApplyMs=%.3f dtoMs=%.3f totalToBroadcastMs=%.3f%n",
-                    code,
-                    cacheHit ? "hit" : "miss",
-                    cacheLookupNanos / 1_000_000.0,
-                    validationNanos / 1_000_000.0,
-                    dtoNanos / 1_000_000.0,
-                    totalToBroadcastNanos / 1_000_000.0
-            );
             persistAsync(room, playerColor, move);
         }
     }
