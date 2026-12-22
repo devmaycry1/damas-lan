@@ -35,13 +35,22 @@ public class Game {
 
     public Move applyMove(Position from, Position to) {
         if (status != GameStatus.IN_PROGRESS) {
-            throw new IllegalStateException("Game is not in progress. Current status: " + status);
+            throw new IllegalStateException("A partida não está em andamento. Status atual: " + status);
         }
 
         Move move = validator.findValidMove(board, currentTurn, from, to)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "Invalid move from " + from + " to " + to + " for player " + currentTurn
-                ));
+                .orElseThrow(() -> {
+                    List<Move> legalMoves = rules.getLegalMoves(board, currentTurn);
+                    boolean hasCapture = legalMoves.stream().anyMatch(Move::isCapture);
+                    if (hasCapture) {
+                        return new IllegalArgumentException(
+                                "Captura obrigatória! Você precisa realizar a jogada de maior captura."
+                        );
+                    }
+                    return new IllegalArgumentException(
+                            "Jogada inválida de (" + from.row() + ", " + from.col() + ") para (" + to.row() + ", " + to.col() + ")."
+                    );
+                });
 
         Piece piece = board.getPiece(move.getFrom());
         board.removePiece(move.getFrom());
