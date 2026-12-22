@@ -1,0 +1,47 @@
+package com.damaslan.backend.controller;
+
+import com.damaslan.backend.dto.CreateRoomRequest;
+import com.damaslan.backend.dto.JoinRoomRequest;
+import com.damaslan.backend.dto.RoomResponse;
+import com.damaslan.backend.service.RoomService;
+import jakarta.validation.Valid;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/rooms")
+public class RoomController {
+    private final RoomService roomService;
+    private final SimpMessagingTemplate messagingTemplate;
+
+    public RoomController(RoomService roomService, SimpMessagingTemplate messagingTemplate) {
+        this.roomService = roomService;
+        this.messagingTemplate = messagingTemplate;
+    }
+
+    @PostMapping
+    public RoomResponse createRoom(@Valid @RequestBody(required = false) CreateRoomRequest request) {
+        String nickname = request != null ? request.nickname() : null;
+        return roomService.createRoom(nickname);
+    }
+
+    @PostMapping("/{roomCode}/join")
+    public RoomResponse joinRoom(
+            @PathVariable String roomCode,
+            @Valid @RequestBody(required = false) JoinRoomRequest request
+    ) {
+        String nickname = request != null ? request.nickname() : null;
+        RoomResponse response = roomService.joinRoom(roomCode, nickname);
+
+        // Notifica o criador da sala em tempo real que o segundo jogador entrou
+        RoomResponse publicState = roomService.getRoomState(response.roomCode());
+        messagingTemplate.convertAndSend("/topic/room/" + response.roomCode(), publicState);
+
+        return response;
+    }
+
+    @GetMapping("/{roomCode}")
+    public RoomResponse getRoom(@PathVariable String roomCode) {
+        return roomService.getRoomState(roomCode);
+    }
+}
