@@ -1,8 +1,8 @@
 import {useEffect, useMemo, useState} from 'react';
 import {Alert, Button, Chip, CircularProgress, Paper, Typography} from '@mui/material';
 import {useNavigate} from 'react-router-dom';
-import Board from '../../components/Board/Board';
-import {fetchGame, resetGame, sendMove} from '../../services/api';
+import Board from '../../components/Board/Board.jsx';
+import {fetchGame, resetGame, sendMove} from '../../services/api.js';
 import styles from './Game.module.css';
 
 function Game() {

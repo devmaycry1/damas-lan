@@ -1,0 +1,33 @@
+import Piece from '../Piece/Piece';
+import styles from './Square.module.css';
+
+function Square({ row, col, isDark, piece, isSelected, isValidTarget, onClick }) {
+    const squareClass = [
+        styles.square,
+        isDark ? styles.dark : styles.light,
+        isSelected ? styles.selected : '',
+    ]
+        .filter(Boolean)
+        .join(' ');
+
+    return (
+        <button
+            type="button"
+            className={squareClass}
+            onClick={() => onClick(row, col)}
+            disabled={!isDark}
+            aria-label={`Casa ${row}, ${col}`}
+        >
+            {piece && (
+                <Piece
+                    color={piece.color}
+                    type={piece.type}
+                    isSelected={isSelected}
+                />
+            )}
+            {!piece && isValidTarget && <span className={styles.hintDot} />}
+        </button>
+    );
+}
+
+export default Square;
