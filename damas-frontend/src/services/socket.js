@@ -1,7 +1,8 @@
 import {Client} from '@stomp/stompjs';
 import SockJS from 'sockjs-client';
 
-const WS_URL = 'http://localhost:8080/ws';
+// socket.js
+const WS_URL = import.meta.env.VITE_WS_URL || 'http://localhost:8080/ws';
 
 export function createRoomSocket({roomCode, onRoomUpdate, onError, onConnect, onDisconnect}) {
     const normalizedCode = roomCode.trim().toUpperCase();
