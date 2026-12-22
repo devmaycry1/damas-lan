@@ -8,12 +8,12 @@ import com.damaslan.backend.model.Room;
 import com.damaslan.backend.model.RoomModel;
 import com.damaslan.backend.repository.MoveHistoryRepository;
 import com.damaslan.backend.repository.RoomRepository;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -28,18 +28,20 @@ public class RoomService {
     private final RoomRepository roomRepository;
     private final MoveHistoryRepository moveHistoryRepository;
     private final BoardJsonConverter boardJsonConverter;
+    private final RoomPersistenceService roomPersistenceService;
 
     public RoomService(
             RoomRepository roomRepository,
             MoveHistoryRepository moveHistoryRepository,
-            BoardJsonConverter boardJsonConverter
+            BoardJsonConverter boardJsonConverter,
+            RoomPersistenceService roomPersistenceService
     ) {
         this.roomRepository = roomRepository;
         this.moveHistoryRepository = moveHistoryRepository;
         this.boardJsonConverter = boardJsonConverter;
+        this.roomPersistenceService = roomPersistenceService;
     }
 
-    @Transactional
     public RoomResponse leaveRoom(String rawCode, String playerToken) {
         Room room = getRoomOrThrow(rawCode);
 
@@ -49,27 +51,25 @@ public class RoomService {
 
             if (room.getGame().getStatus() == GameStatus.IN_PROGRESS) {
                 room.getGame().forfeit(leavingColor);
-                saveRoomEntity(room);
+                persistAsync(room, null, null);
             }
 
             return RoomResponse.publicState(room);
         }
     }
 
-    @Transactional
     public RoomResponse createRoom(String nickname) {
         String roomCode = generateUniqueCode();
         String playerToken = UUID.randomUUID().toString();
         String safeName = normalizeNickname(nickname, "Jogador 1");
 
         Room room = new Room(roomCode, playerToken, safeName);
+        roomPersistenceService.persistInitial(createSnapshot(room, null, null));
         rooms.put(roomCode, room);
-        saveRoomEntity(room);
 
         return RoomResponse.forPlayer(room, PieceColor.WHITE, playerToken);
     }
 
-    @Transactional
     public RoomResponse joinRoom(String rawCode, String nickname) {
         Room room = getRoomOrThrow(rawCode);
 
@@ -80,13 +80,12 @@ public class RoomService {
             String playerToken = UUID.randomUUID().toString();
             String safeName = normalizeNickname(nickname, "Jogador 2");
             room.joinAsBlack(playerToken, safeName);
-            saveRoomEntity(room);
+            persistAsync(room, null, null);
 
             return RoomResponse.forPlayer(room, PieceColor.BLACK, playerToken);
         }
     }
 
-    @Transactional(readOnly = true)
     public RoomResponse getRoomState(String rawCode) {
         Room room = getRoomOrThrow(rawCode);
         synchronized (room) {
@@ -94,7 +93,6 @@ public class RoomService {
         }
     }
 
-    @Transactional
     public RoomResponse applyMove(String rawCode, RoomMoveRequest request) {
         Room room = getRoomOrThrow(rawCode);
 
@@ -108,14 +106,12 @@ public class RoomService {
 
             Move move = room.getGame().applyMove(request.from().toPosition(), request.to().toPosition());
 
-            saveRoomEntity(room);
-            saveMoveHistory(room.getRoomCode(), playerColor, move);
-
-            return RoomResponse.publicState(room);
+            RoomResponse response = RoomResponse.publicState(room);
+            persistAsync(room, playerColor, move);
+            return response;
         }
     }
 
-    @Transactional(readOnly = true)
     public List<MoveHistoryModel> getMoveHistory(String rawCode) {
         String code = normalizeCode(rawCode);
         getRoomOrThrow(code);
@@ -124,17 +120,14 @@ public class RoomService {
 
     private Room getRoomOrThrow(String rawCode) {
         String code = normalizeCode(rawCode);
-        Room cached = rooms.get(code);
-        if (cached != null) {
-            return cached;
-        }
+        return rooms.computeIfAbsent(code, this::loadRoomFromDatabase);
+    }
 
+    private Room loadRoomFromDatabase(String code) {
         RoomModel entity = roomRepository.findById(code)
                 .orElseThrow(() -> new IllegalArgumentException("Sala não encontrada: " + code));
 
-        Room loaded = rebuildRoom(entity);
-        rooms.put(code, loaded);
-        return loaded;
+        return rebuildRoom(entity);
     }
 
     private Room rebuildRoom(RoomModel entity) {
@@ -147,33 +140,44 @@ public class RoomService {
         return room;
     }
 
-    private void saveRoomEntity(Room room) {
-        RoomModel entity = roomRepository.findById(room.getRoomCode())
-                .orElseGet(RoomModel::new);
-
-        entity.setRoomCode(room.getRoomCode());
-        entity.setWhitePlayerToken(room.getWhitePlayerToken());
-        entity.setWhiteNickname(room.getWhiteNickname());
-        entity.setBlackPlayerToken(room.getBlackPlayerToken());
-        entity.setBlackNickname(room.getBlackNickname());
-        entity.setCurrentTurn(room.getGame().getCurrentTurn());
-        entity.setStatus(room.getGame().getStatus());
-        entity.setWinner(room.getGame().getWinner());
-        entity.setBoardJson(boardJsonConverter.toJson(room.getGame().getBoard()));
-
-        roomRepository.save(entity);
+    private void persistAsync(Room room, PieceColor playerColor, Move move) {
+        RoomPersistenceService.RoomSnapshot snapshot = createSnapshot(room, playerColor, move);
+        CompletableFuture<Void> persistence = roomPersistenceService.persistAsync(snapshot);
+        if (snapshot.status() == GameStatus.FINISHED) {
+            persistence.thenRun(() -> rooms.remove(snapshot.roomCode(), room));
+        }
     }
 
-    private void saveMoveHistory(String roomCode, PieceColor playerColor, Move move) {
-        MoveHistoryModel history = new MoveHistoryModel();
-        history.setRoomCode(roomCode);
-        history.setPlayerColor(playerColor);
-        history.setFromRow(move.getFrom().row());
-        history.setFromCol(move.getFrom().col());
-        history.setToRow(move.getTo().row());
-        history.setToCol(move.getTo().col());
-        history.setCapturesCount(move.getCapturedPositions().size());
-        moveHistoryRepository.save(history);
+    private RoomPersistenceService.RoomSnapshot createSnapshot(
+            Room room,
+            PieceColor playerColor,
+            Move move
+    ) {
+        Game game = room.getGame();
+        RoomPersistenceService.MoveSnapshot moveSnapshot = move == null
+                ? null
+                : new RoomPersistenceService.MoveSnapshot(
+                        playerColor,
+                        move.getFrom().row(),
+                        move.getFrom().col(),
+                        move.getTo().row(),
+                        move.getTo().col(),
+                        move.getCapturedPositions().size()
+                );
+
+        return new RoomPersistenceService.RoomSnapshot(
+                room.getRoomCode(),
+                room.getWhitePlayerToken(),
+                room.getWhiteNickname(),
+                room.getBlackPlayerToken(),
+                room.getBlackNickname(),
+                game.getCurrentTurn(),
+                game.getStatus(),
+                game.getWinner(),
+                boardJsonConverter.toJson(game.getBoard()),
+                game.getMoveHistory().size(),
+                moveSnapshot
+        );
     }
 
     private String generateUniqueCode() {

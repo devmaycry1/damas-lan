@@ -4,7 +4,14 @@ import SockJS from 'sockjs-client';
 // socket.js
 const WS_URL = import.meta.env.VITE_WS_URL || 'http://localhost:8080/ws';
 
-export function createRoomSocket({roomCode, onRoomUpdate, onError, onConnect, onDisconnect}) {
+export function createRoomSocket({
+    roomCode,
+    onRoomUpdate,
+    onMoveRejected,
+    onError,
+    onConnect,
+    onDisconnect,
+}) {
     const normalizedCode = roomCode.trim().toUpperCase();
 
     const client = new Client({
@@ -18,7 +25,9 @@ export function createRoomSocket({roomCode, onRoomUpdate, onError, onConnect, on
 
             client.subscribe(`/topic/room/${normalizedCode}/errors`, (message) => {
                 const payload = JSON.parse(message.body);
-                onError?.(payload.error || 'Jogada inválida.');
+                const errorMsg = payload.error || 'Jogada inválida.';
+                onMoveRejected?.(errorMsg);
+                onError?.(errorMsg);
             });
 
             onConnect?.();

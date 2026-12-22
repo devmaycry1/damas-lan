@@ -14,10 +14,83 @@ import {createRoomSocket, sendRoomMove} from '../../services/socket';
 import styles from './Game.module.css';
 
 
+function getStatusFeedback(roomData, session) {
+    const game = roomData.game;
+    if (game.status === 'WAITING') {
+        return {
+            severity: 'info',
+            text: `Aguardando o segundo jogador entrar com o código ${roomData.roomCode}.`,
+        };
+    }
+    if (game.status === 'FINISHED') {
+        return {
+            severity: 'success',
+            text: `Fim de jogo! Vitória das peças ${game.winner === 'WHITE' ? 'claras' : 'escuras'}.`,
+        };
+    }
+    const isMyTurn = session?.playerColor === game.currentTurn;
+    return {
+        severity: 'info',
+        text: isMyTurn
+            ? 'É a sua vez! Selecione uma peça para jogar.'
+            : `Aguardando a jogada das peças ${game.currentTurn === 'WHITE' ? 'claras' : 'escuras'}.`,
+    };
+}
+
+function snapshotGame(game) {
+    return {
+        ...game,
+        board: game.board.map((row) =>
+            row.map((piece) => piece ? {...piece} : null)
+        ),
+        legalMoves: game.legalMoves.map((move) => ({
+            ...move,
+            from: {...move.from},
+            to: {...move.to},
+            path: move.path.map((position) => ({...position})),
+            capturedPositions: move.capturedPositions.map((position) => ({...position})),
+        })),
+    };
+}
+
+function createOptimisticGame(game, from, to) {
+    const move = game.legalMoves.find(
+        (candidate) =>
+            candidate.from.row === from.row &&
+            candidate.from.col === from.col &&
+            candidate.to.row === to.row &&
+            candidate.to.col === to.col
+    );
+    const piece = game.board[from.row][from.col];
+    if (!move || !piece) return null;
+
+    const board = game.board.map((row) => row.slice());
+    board[from.row][from.col] = null;
+    move.capturedPositions.forEach(({row, col}) => {
+        board[row][col] = null;
+    });
+
+    const promotionRow = piece.color === 'WHITE' ? 0 : board.length - 1;
+    board[to.row][to.col] =
+        piece.type !== 'KING' && to.row === promotionRow
+            ? {...piece, type: 'KING'}
+            : piece;
+
+    return {
+        ...game,
+        board,
+        currentTurn: game.currentTurn === 'WHITE' ? 'BLACK' : 'WHITE',
+        legalMoves: [],
+        moveCount: game.moveCount + 1,
+    };
+}
+
 function Game() {
     const {roomCode} = useParams();
     const navigate = useNavigate();
     const socketRef = useRef(null);
+    const pendingMoveRef = useRef(null);
+    const latestServerMoveCountRef = useRef(-1);
 
     const normalizedCode = (roomCode || '').trim().toUpperCase();
     const session = useMemo(() => {
@@ -50,39 +123,23 @@ function Game() {
         navigate('/');
     }
 
-    function getStatusFeedback(roomData) {
-        const game = roomData.game;
-        if (game.status === 'WAITING') {
-            return {
-                severity: 'info',
-                text: `Aguardando o segundo jogador entrar com o código ${roomData.roomCode}.`,
-            };
-        }
-        if (game.status === 'FINISHED') {
-            return {
-                severity: 'success',
-                text: `Fim de jogo! Vitória das peças ${game.winner === 'WHITE' ? 'claras' : 'escuras'}.`,
-            };
-        }
-        const isMyTurn = session?.playerColor === game.currentTurn;
-        return {
-            severity: 'info',
-            text: isMyTurn
-                ? 'É a sua vez! Selecione uma peça para jogar.'
-                : `Aguardando a jogada das peças ${game.currentTurn === 'WHITE' ? 'claras' : 'escuras'}.`,
-        };
-    }
-
     useEffect(() => {
         let active = true;
+        pendingMoveRef.current = null;
+        latestServerMoveCountRef.current = -1;
 
         async function init() {
             setLoading(true);
             try {
                 const data = await fetchRoom(normalizedCode);
                 if (!active) return;
+                if (data.game.moveCount < latestServerMoveCountRef.current) return;
+                latestServerMoveCountRef.current = Math.max(
+                    latestServerMoveCountRef.current,
+                    data.game.moveCount
+                );
                 setRoom(data);
-                setFeedback(getStatusFeedback(data));
+                setFeedback(getStatusFeedback(data, session));
             } catch (err) {
                 if (!active) return;
                 setFeedback({severity: 'error', text: err.message});
@@ -98,9 +155,35 @@ function Game() {
             onConnect: () => setConnected(true),
             onDisconnect: () => setConnected(false),
             onRoomUpdate: (updatedRoom) => {
+                if (!active) return;
+                const moveCount = updatedRoom.game.moveCount;
+                if (moveCount < latestServerMoveCountRef.current) return;
+
+                const pendingMove = pendingMoveRef.current;
+                if (pendingMove && moveCount <= pendingMove.previousMoveCount) return;
+
+                latestServerMoveCountRef.current = Math.max(
+                    latestServerMoveCountRef.current,
+                    moveCount
+                );
+                pendingMoveRef.current = null;
                 setRoom(updatedRoom);
                 setSelectedSquare(null);
-                setFeedback(getStatusFeedback(updatedRoom));
+                setFeedback(getStatusFeedback(updatedRoom, session));
+            },
+            onMoveRejected: (errorMsg) => {
+                if (!active) return;
+                const pendingMove = pendingMoveRef.current;
+                if (pendingMove) {
+                    pendingMoveRef.current = null;
+                    setRoom((currentRoom) =>
+                        currentRoom
+                            ? {...currentRoom, game: pendingMove.previousGame}
+                            : currentRoom
+                    );
+                    setSelectedSquare(null);
+                }
+                setFeedback({severity: 'warning', text: errorMsg});
             },
             onError: (errorMsg) => {
                 setFeedback({severity: 'warning', text: errorMsg});
@@ -113,7 +196,7 @@ function Game() {
             active = false;
             client.deactivate();
         };
-    }, [normalizedCode]);
+    }, [normalizedCode, session]);
 
     const game = room?.game;
     const isMyTurn =
@@ -133,6 +216,7 @@ function Game() {
     }, [game, selectedSquare, isMyTurn]);
 
     function handleSquareClick(row, col) {
+        if (pendingMoveRef.current) return;
         if (!game || game.status !== 'IN_PROGRESS') return;
 
         if (!session?.playerToken) {
@@ -154,15 +238,41 @@ function Game() {
         const clickedPiece = game.board[row][col];
 
         if (selectedSquare && !clickedPiece) {
+            const from = {...selectedSquare};
+            const to = {row, col};
+            const previousGame = snapshotGame(game);
+            const pendingMove = {
+                previousGame,
+                previousMoveCount: game.moveCount,
+            };
+            const optimisticGame = createOptimisticGame(game, from, to);
+            pendingMoveRef.current = pendingMove;
+            setSelectedSquare(null);
+
+            if (optimisticGame) {
+                setRoom((currentRoom) =>
+                    currentRoom ? {...currentRoom, game: optimisticGame} : currentRoom
+                );
+                setFeedback(getStatusFeedback({...room, game: optimisticGame}, session));
+            }
+
             try {
                 sendRoomMove(
                     socketRef.current,
                     normalizedCode,
                     session.playerToken,
-                    selectedSquare,
-                    {row, col}
+                    from,
+                    to
                 );
             } catch (err) {
+                if (pendingMoveRef.current === pendingMove) {
+                    pendingMoveRef.current = null;
+                    setRoom((currentRoom) =>
+                        currentRoom
+                            ? {...currentRoom, game: previousGame}
+                            : currentRoom
+                    );
+                }
                 setFeedback({severity: 'error', text: err.message});
             }
             return;
