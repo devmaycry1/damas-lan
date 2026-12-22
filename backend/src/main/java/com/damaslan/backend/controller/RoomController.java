@@ -3,10 +3,13 @@ package com.damaslan.backend.controller;
 import com.damaslan.backend.dto.CreateRoomRequest;
 import com.damaslan.backend.dto.JoinRoomRequest;
 import com.damaslan.backend.dto.RoomResponse;
+import com.damaslan.backend.model.MoveHistoryModel;
 import com.damaslan.backend.service.RoomService;
 import jakarta.validation.Valid;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/rooms")
@@ -17,6 +20,23 @@ public class RoomController {
     public RoomController(RoomService roomService, SimpMessagingTemplate messagingTemplate) {
         this.roomService = roomService;
         this.messagingTemplate = messagingTemplate;
+    }
+
+    @GetMapping("/{roomCode}/history")
+    public List<MoveHistoryModel> getHistory(@PathVariable String roomCode) {
+        return roomService.getMoveHistory(roomCode);
+    }
+
+    @PostMapping("/{roomCode}/leave")
+    public RoomResponse leaveRoom(
+            @PathVariable String roomCode,
+            @RequestBody java.util.Map<String, String> body
+    ) {
+        String playerToken = body.get("playerToken");
+        RoomResponse updatedRoom = roomService.leaveRoom(roomCode, playerToken);
+
+        messagingTemplate.convertAndSend("/topic/room/" + updatedRoom.roomCode(), updatedRoom);
+        return updatedRoom;
     }
 
     @PostMapping

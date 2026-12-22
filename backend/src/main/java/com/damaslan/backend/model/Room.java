@@ -21,6 +21,17 @@ public class Room {
         this.whitePlayerToken = whitePlayerToken;
         this.whiteNickname = whiteNickname;
     }
+    public Room(String roomCode, String whitePlayerToken, String whiteNickname, Game game) {
+        this.roomCode = roomCode;
+        this.game = game;
+        this.whitePlayerToken = whitePlayerToken;
+        this.whiteNickname = whiteNickname;
+    }
+
+    public void restoreBlackPlayer(String playerToken, String nickname) {
+        this.blackPlayerToken = playerToken;
+        this.blackNickname = nickname;
+    }
 
     public String getRoomCode() {
         return roomCode;

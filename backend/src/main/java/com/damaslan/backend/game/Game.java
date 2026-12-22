@@ -33,6 +33,14 @@ public class Game {
         this.winner = null;
     }
 
+    public void forfeit(PieceColor loser) {
+        if (status != GameStatus.IN_PROGRESS) {
+            return;
+        }
+        this.status = GameStatus.FINISHED;
+        this.winner = (loser == PieceColor.WHITE) ? PieceColor.BLACK : PieceColor.WHITE;
+    }
+
     public Move applyMove(Position from, Position to) {
         if (status != GameStatus.IN_PROGRESS) {
             throw new IllegalStateException("A partida não está em andamento. Status atual: " + status);
