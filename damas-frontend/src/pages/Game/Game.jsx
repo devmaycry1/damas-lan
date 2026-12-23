@@ -29,10 +29,18 @@ function getStatusFeedback(roomData, session) {
         };
     }
     const isMyTurn = session?.playerColor === game.currentTurn;
+    const hasMandatoryCapture =
+        isMyTurn && game.legalMoves.some((move) => move.capturedPositions?.length > 0);
+    if (hasMandatoryCapture) {
+        return {
+            severity: 'warning',
+            text: 'Sua vez: captura obrigatória! Mova uma peça com anel dourado para o ponto marcado.',
+        };
+    }
     return {
         severity: 'info',
         text: isMyTurn
-            ? 'É a sua vez! Selecione uma peça para jogar.'
+            ? 'É a sua vez! Selecione uma peça com anel dourado para jogar.'
             : `Aguardando a jogada das peças ${game.currentTurn === 'WHITE' ? 'claras' : 'escuras'}.`,
     };
 }
@@ -199,10 +207,29 @@ function Game() {
     }, [normalizedCode, session]);
 
     const game = room?.game;
+    const flipped = session?.playerColor === 'BLACK';
     const isMyTurn =
         game?.status === 'IN_PROGRESS' &&
         session?.playerColor &&
         session.playerColor === game.currentTurn;
+
+    const hasMandatoryCapture = useMemo(
+        () =>
+            Boolean(
+                isMyTurn &&
+                    game?.legalMoves?.some((move) => move.capturedPositions?.length > 0)
+            ),
+        [game, isMyTurn]
+    );
+
+    const playableSquares = useMemo(() => {
+        if (!game || !isMyTurn) return [];
+        const unique = new Map();
+        game.legalMoves.forEach((move) => {
+            unique.set(`${move.from.row},${move.from.col}`, move.from);
+        });
+        return Array.from(unique.values());
+    }, [game, isMyTurn]);
 
     const validTargets = useMemo(() => {
         if (!game || !selectedSquare || !isMyTurn) return [];
@@ -214,6 +241,27 @@ function Game() {
             )
             .map((move) => move.to);
     }, [game, selectedSquare, isMyTurn]);
+
+    const capturableSquares = useMemo(() => {
+        if (!game || !isMyTurn) return [];
+        const relevantMoves = selectedSquare
+            ? game.legalMoves.filter(
+                  (move) =>
+                      move.from.row === selectedSquare.row &&
+                      move.from.col === selectedSquare.col
+              )
+            : hasMandatoryCapture
+                ? game.legalMoves
+                : [];
+
+        const unique = new Map();
+        relevantMoves.forEach((move) => {
+            move.capturedPositions?.forEach((pos) => {
+                unique.set(`${pos.row},${pos.col}`, pos);
+            });
+        });
+        return Array.from(unique.values());
+    }, [game, isMyTurn, selectedSquare, hasMandatoryCapture]);
 
     function handleSquareClick(row, col) {
         if (pendingMoveRef.current) return;
@@ -235,9 +283,11 @@ function Game() {
             return;
         }
 
-        const clickedPiece = game.board[row][col];
+        const isTargetValid = validTargets.some(
+            (target) => target.row === row && target.col === col
+        );
 
-        if (selectedSquare && !clickedPiece) {
+        if (selectedSquare && isTargetValid) {
             const from = {...selectedSquare};
             const to = {row, col};
             const previousGame = snapshotGame(game);
@@ -278,13 +328,30 @@ function Game() {
             return;
         }
 
+        const clickedPiece = game.board[row][col];
         if (clickedPiece && clickedPiece.color === session.playerColor) {
+            const canPlay = playableSquares.some(
+                (pos) => pos.row === row && pos.col === col
+            );
+            if (!canPlay) {
+                setSelectedSquare(null);
+                if (hasMandatoryCapture) {
+                    setFeedback({
+                        severity: 'warning',
+                        text: 'Captura obrigatória! Escolha uma peça com anel dourado.',
+                    });
+                }
+                return;
+            }
             if (selectedSquare?.row === row && selectedSquare?.col === col) {
                 setSelectedSquare(null);
             } else {
                 setSelectedSquare({row, col});
             }
+            return;
         }
+
+        setSelectedSquare(null);
     }
 
     async function handleCopyCode() {
@@ -369,8 +436,11 @@ function Game() {
 
                     <Board
                         board={game.board}
+                        flipped={flipped}
                         selectedSquare={selectedSquare}
                         validTargets={validTargets}
+                        playableSquares={playableSquares}
+                        capturableSquares={capturableSquares}
                         onSquareClick={handleSquareClick}
                     />
                 </>

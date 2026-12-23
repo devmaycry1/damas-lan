@@ -1,5 +1,9 @@
 // api.js
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080/api';
+const DEFAULT_API_URL =
+    typeof window !== 'undefined'
+        ? `${window.location.protocol}//${window.location.hostname}:8080/api`
+        : 'http://localhost:8080/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL || DEFAULT_API_URL;
 
 async function request(path, options = {}) {
     const response = await fetch(`${API_BASE_URL}${path}`, {

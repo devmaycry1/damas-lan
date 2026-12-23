@@ -2,7 +2,11 @@ import {Client} from '@stomp/stompjs';
 import SockJS from 'sockjs-client';
 
 // socket.js
-const WS_URL = import.meta.env.VITE_WS_URL || 'http://localhost:8080/ws';
+const DEFAULT_WS_URL =
+    typeof window !== 'undefined'
+        ? `${window.location.protocol}//${window.location.hostname}:8080/ws`
+        : 'http://localhost:8080/ws';
+const WS_URL = import.meta.env.VITE_WS_URL || DEFAULT_WS_URL;
 
 export function createRoomSocket({
     roomCode,

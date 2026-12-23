@@ -8,6 +8,9 @@ export default defineConfig({
         apply: 'serve',
     },
     plugins: [react()],
+    server: {
+        host: true,
+    },
     define: {
         global: 'globalThis',
     },

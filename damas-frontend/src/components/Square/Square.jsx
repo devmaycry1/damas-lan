@@ -1,7 +1,18 @@
 import Piece from '../Piece/Piece';
+import {getSquareLabel} from '../../utils/boardUtils.js';
 import styles from './Square.module.css';
 
-function Square({ row, col, isDark, piece, isSelected, isValidTarget, onClick }) {
+function Square({
+    row,
+    col,
+    isDark,
+    piece,
+    isSelected,
+    isValidTarget,
+    isPlayable,
+    isCapturable,
+    onClick,
+}) {
     const squareClass = [
         styles.square,
         isDark ? styles.dark : styles.light,
@@ -16,13 +27,15 @@ function Square({ row, col, isDark, piece, isSelected, isValidTarget, onClick })
             className={squareClass}
             onClick={() => onClick(row, col)}
             disabled={!isDark}
-            aria-label={`Casa ${row}, ${col}`}
+            aria-label={`Casa ${getSquareLabel(row, col)}`}
         >
             {piece && (
                 <Piece
                     color={piece.color}
                     type={piece.type}
                     isSelected={isSelected}
+                    isPlayable={isPlayable}
+                    isCapturable={isCapturable}
                 />
             )}
             {!piece && isValidTarget && <span className={styles.hintDot} />}

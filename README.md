@@ -58,8 +58,9 @@ O projeto adota arquitetura **cliente-servidor**, com **React** no frontend e **
 
 ```text
 damas-lan/
-├── backend/       # Aplicação Spring Boot (Java + Maven)
-├── frontend/      # Aplicação React (JavaScript + Vite)
+├── backend/         # Aplicação Spring Boot (Java + Maven)
+├── damas-frontend/  # Aplicação React (JavaScript + Vite)
+├── docs/            # Protótipos e especificações
 ├── .gitignore
 └── README.md
 ```
@@ -91,7 +92,7 @@ Para executar os testes:
 
 ### 2. Frontend (React + Vite)
 
-Abra outro terminal PowerShell em `damas-online\frontend\` e execute:
+Abra outro terminal PowerShell em `damas-lan\damas-frontend\` e execute:
 
 ```powershell
 npm install
@@ -100,7 +101,24 @@ npm run dev
 
 A aplicação estará disponível em `http://localhost:5173`.
 
-> **Nota para rede local (LAN):** na etapa de testes entre dispositivos diferentes, o Vite será iniciado aceitando conexões externas (`--host 0.0.0.0`) e as configurações de CORS/WebSocket apontarão para o IP local da máquina servidora.
+### 3. Jogando pelo celular na rede local (LAN)
+
+1. Descubra o IP local do computador servidor (no PowerShell, `ipconfig` → Endereço IPv4, ex.: `192.168.0.15`).
+2. No **backend**, libere a origem do frontend na rede local via `CORS_ALLOWED_ORIGINS` (aceita padrões com `*`):
+
+```powershell
+$env:CORS_ALLOWED_ORIGINS="http://localhost:5173,http://192.168.0.15:5173"
+.\mvnw.cmd spring-boot:run
+```
+
+3. No **frontend**, o `vite.config.js` já expõe o servidor na rede (`server.host = true`) e, por padrão, aponta API/WebSocket para o mesmo host da URL acessada na porta `8080`. Se quiser fixar os endereços explicitamente (ou usar outra porta/domínio), crie `damas-frontend\.env`:
+
+```env
+VITE_API_URL=http://192.168.0.15:8080/api
+VITE_WS_URL=http://192.168.0.15:8080/ws
+```
+
+4. No celular (conectado ao mesmo Wi-Fi), acesse `http://192.168.0.15:5173`. Certifique-se de que o Firewall do Windows permite conexões nas portas `5173` e `8080`.
 
 ---
 
