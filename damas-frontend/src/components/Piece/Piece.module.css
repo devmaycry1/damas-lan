@@ -2,6 +2,7 @@
     width: 78%;
     height: 78%;
     border-radius: 50%;
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -56,7 +57,34 @@
 }
 
 .promoted {
-    animation: promotePop 0.45s ease-out;
+    animation: promoteLift 0.7s ease-out;
+}
+
+.promoted .crown {
+    animation: crownBounce 0.55s cubic-bezier(0.2, 1.5, 0.4, 1) 0.08s both;
+}
+
+.promoRing {
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    border: 4px solid var(--accent-gold);
+    pointer-events: none;
+    animation: promoRingExpand 0.7s ease-out forwards;
+}
+
+.promoSpark {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    margin: -3.5px 0 0 -3.5px;
+    border-radius: 50%;
+    background-color: var(--accent-gold);
+    box-shadow: 0 0 4px rgba(255, 201, 77, 0.85);
+    pointer-events: none;
+    animation: promoSparkFly 0.68s ease-out forwards;
 }
 
 .crown {
@@ -81,17 +109,55 @@
     }
 }
 
-@keyframes promotePop {
+@keyframes promoteLift {
     0% {
-        transform: scale(0.9);
-        box-shadow: 0 0 0 0 rgba(255, 201, 77, 0.8);
+        transform: translateY(0) scale(1);
     }
-    50% {
-        transform: scale(1.16);
-        box-shadow: 0 0 0 10px rgba(255, 201, 77, 0.35);
+    35% {
+        transform: translateY(-7px) scale(1.15);
+    }
+    70% {
+        transform: translateY(-3px) scale(1.06);
+    }
+    100% {
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes promoRingExpand {
+    0% {
+        transform: scale(0.92);
+        opacity: 0.95;
+    }
+    100% {
+        transform: scale(1.65);
+        opacity: 0;
+    }
+}
+
+@keyframes promoSparkFly {
+    0% {
+        transform: translate(0, 0) scale(1);
+        opacity: 1;
+    }
+    100% {
+        transform: translate(var(--dx), var(--dy)) scale(0.25);
+        opacity: 0;
+    }
+}
+
+@keyframes crownBounce {
+    0% {
+        transform: scale(0);
+        opacity: 0;
+    }
+    65% {
+        transform: scale(1.28);
+        opacity: 1;
     }
     100% {
         transform: scale(1);
+        opacity: 1;
     }
 }
 
@@ -117,7 +183,19 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .playable {
+    .playable,
+    .promoted,
+    .promoted .crown {
         animation: none;
+    }
+
+    .promoted {
+        outline: 4px solid var(--accent-gold);
+        outline-offset: 3px;
+    }
+
+    .promoRing,
+    .promoSpark {
+        display: none;
     }
 }

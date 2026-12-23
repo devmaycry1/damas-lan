@@ -40,6 +40,29 @@ export function playCaptureSound() {
     playTone(220, 0.14);
 }
 
+export function playPromotionSound() {
+    try {
+        const ctx = getAudioContext();
+        if (!ctx) return;
+        const notes = [523, 659, 784];
+        notes.forEach((freq, idx) => {
+            const start = ctx.currentTime + idx * 0.09;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, start);
+            gain.gain.setValueAtTime(0.14, start);
+            gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(start);
+            osc.stop(start + 0.15);
+        });
+    } catch {
+        // Ignore audio errors if blocked by browser policy
+    }
+}
+
 export function prefersReducedMotion() {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;

@@ -16,7 +16,12 @@ import Board from '../../components/Board/Board';
 import EndGameOverlay from '../../components/EndGameOverlay/EndGameOverlay';
 import {fetchRoom, joinRoom, leaveRoom} from '../../services/api';
 import {createRoomSocket, sendRoomMove} from '../../services/socket';
-import {playCaptureSound, playMoveSound, prefersReducedMotion} from '../../utils/soundUtils';
+import {
+    playCaptureSound,
+    playMoveSound,
+    playPromotionSound,
+    prefersReducedMotion,
+} from '../../utils/soundUtils';
 import styles from './Game.module.css';
 
 const INITIAL_PIECES_PER_SIDE = 12;
@@ -290,6 +295,12 @@ function Game() {
             if (soundEnabledRef.current) {
                 if (captured.length > 0) playCaptureSound();
                 else playMoveSound();
+                if (wasPromoted) playPromotionSound();
+            }
+            if (wasPromoted) {
+                setPromotedSquare(move.to);
+                const promoTimer = setTimeout(() => setPromotedSquare(null), 700);
+                animTimersRef.current.push(promoTimer);
             }
             return;
         }
@@ -334,9 +345,6 @@ function Game() {
                 prev
                     ? {
                           ...prev,
-                          movingPiece: wasPromoted
-                              ? {...prev.movingPiece, type: 'QUEEN'}
-                              : prev.movingPiece,
                           capturingSquares: captured,
                       }
                     : prev
@@ -349,7 +357,10 @@ function Game() {
             setAnimState(null);
             if (wasPromoted) {
                 setPromotedSquare(move.to);
-                const promoTimer = setTimeout(() => setPromotedSquare(null), 500);
+                if (soundEnabledRef.current) {
+                    playPromotionSound();
+                }
+                const promoTimer = setTimeout(() => setPromotedSquare(null), 720);
                 animTimersRef.current.push(promoTimer);
             }
         }, finishDelay);
@@ -693,7 +704,7 @@ function Game() {
         return [game.lastMove.from, game.lastMove.to];
     }, [game]);
 
-    const showEndOverlay = game?.status === 'FINISHED' && !animState;
+    const showEndOverlay = game?.status === 'FINISHED' && !animState && !promotedSquare;
     const statsColor = session?.playerColor || game?.winner || 'WHITE';
     const endOverlayCaptures = statsColor === 'WHITE' ? whiteCaptured : blackCaptured;
     const endOverlayQueens = countQueens(game?.board, statsColor);
