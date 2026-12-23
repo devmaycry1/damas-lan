@@ -1,5 +1,6 @@
 package com.damaslan.backend.model;
 
+import com.damaslan.backend.game.GameEndReason;
 import com.damaslan.backend.game.GameStatus;
 import com.damaslan.backend.game.PieceColor;
 import jakarta.persistence.*;
@@ -40,6 +41,10 @@ public class RoomModel {
     @Enumerated(EnumType.STRING)
     @Column(name = "winner", length = 10)
     private PieceColor winner;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "end_reason", length = 20)
+    private GameEndReason endReason;
 
     @Lob
     @Column(name = "board_json", columnDefinition = "TEXT", nullable = false)

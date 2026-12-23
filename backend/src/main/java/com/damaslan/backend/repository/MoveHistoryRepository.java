@@ -7,4 +7,5 @@ import java.util.List;
 
 public interface MoveHistoryRepository extends JpaRepository<MoveHistoryModel, Long> {
     List<MoveHistoryModel> findByRoomCodeOrderByPlayedAtAsc(String roomCode);
+    long countByRoomCode(String roomCode);
 }

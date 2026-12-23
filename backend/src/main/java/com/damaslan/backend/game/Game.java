@@ -18,6 +18,8 @@ public class Game {
     private PieceColor currentTurn;
     private GameStatus status;
     private PieceColor winner;
+    private GameEndReason endReason;
+    private int baseMoveCount;
 
     public Game() {
         this(Board.createInitialBoard(), PieceColor.WHITE, GameStatus.IN_PROGRESS);
@@ -31,6 +33,8 @@ public class Game {
         this.currentTurn = startingTurn;
         this.status = initialStatus;
         this.winner = null;
+        this.endReason = null;
+        this.baseMoveCount = 0;
     }
 
     public void forfeit(PieceColor loser) {
@@ -39,6 +43,7 @@ public class Game {
         }
         this.status = GameStatus.FINISHED;
         this.winner = (loser == PieceColor.WHITE) ? PieceColor.BLACK : PieceColor.WHITE;
+        this.endReason = GameEndReason.FORFEIT;
     }
 
     public Move applyMove(Position from, Position to) {
@@ -76,6 +81,7 @@ public class Game {
         if (!rules.hasAnyLegalMove(board, nextTurn)) {
             status = GameStatus.FINISHED;
             winner = currentTurn;
+            endReason = GameEndReason.NO_MOVES;
         } else {
             currentTurn = nextTurn;
         }
@@ -93,7 +99,18 @@ public class Game {
         if (status == GameStatus.IN_PROGRESS) {
             status = GameStatus.ABANDONED;
             winner = forfeitingPlayer.opposite();
+            endReason = GameEndReason.FORFEIT;
         }
+    }
+
+    public void restoreState(PieceColor winner, GameEndReason endReason, int persistedMoveCount) {
+        this.winner = winner;
+        this.endReason = endReason;
+        this.baseMoveCount = Math.max(0, persistedMoveCount);
+    }
+
+    public int getMoveCount() {
+        return baseMoveCount + moveHistory.size();
     }
 
     public List<Move> getMoveHistory() {

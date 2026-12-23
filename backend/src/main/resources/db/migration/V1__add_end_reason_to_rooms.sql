@@ -1,0 +1,2 @@
+ALTER TABLE rooms
+    ADD COLUMN end_reason VARCHAR(20) NULL;

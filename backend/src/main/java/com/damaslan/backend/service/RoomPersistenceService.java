@@ -1,6 +1,7 @@
 package com.damaslan.backend.service;
 
 import com.damaslan.backend.game.Board;
+import com.damaslan.backend.game.GameEndReason;
 import com.damaslan.backend.game.GameStatus;
 import com.damaslan.backend.game.PieceColor;
 import com.damaslan.backend.model.MoveHistoryModel;
@@ -66,6 +67,7 @@ public class RoomPersistenceService {
         room.setCurrentTurn(snapshot.currentTurn());
         room.setStatus(snapshot.status());
         room.setWinner(snapshot.winner());
+        room.setEndReason(snapshot.endReason());
         room.setBoardJson(boardJsonConverter.toJson(snapshot.board()));
         roomRepository.save(room);
 
@@ -91,6 +93,7 @@ public class RoomPersistenceService {
             PieceColor currentTurn,
             GameStatus status,
             PieceColor winner,
+            GameEndReason endReason,
             Board board,
             int moveCount,
             MoveSnapshot move

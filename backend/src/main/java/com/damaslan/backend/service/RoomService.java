@@ -142,6 +142,8 @@ public class RoomService {
     private Room rebuildRoom(RoomModel entity) {
         Board board = boardJsonConverter.fromJson(entity.getBoardJson());
         Game game = new Game(board, entity.getCurrentTurn(), entity.getStatus());
+        int persistedMoveCount = (int) moveHistoryRepository.countByRoomCode(entity.getRoomCode());
+        game.restoreState(entity.getWinner(), entity.getEndReason(), persistedMoveCount);
         Room room = new Room(entity.getRoomCode(), entity.getWhitePlayerToken(), entity.getWhiteNickname(), game);
         if (entity.getBlackPlayerToken() != null) {
             room.restoreBlackPlayer(entity.getBlackPlayerToken(), entity.getBlackNickname());
@@ -186,8 +188,9 @@ public class RoomService {
                 game.getCurrentTurn(),
                 game.getStatus(),
                 game.getWinner(),
+                game.getEndReason(),
                 game.getBoard().copy(),
-                game.getMoveHistory().size(),
+                game.getMoveCount(),
                 moveSnapshot
         );
     }

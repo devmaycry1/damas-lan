@@ -9,6 +9,7 @@ public record GameResponse(
         PieceColor currentTurn,
         GameStatus status,
         PieceColor winner,
+        GameEndReason endReason,
         List<MoveDto> legalMoves,
         int moveCount
 ) {
@@ -31,8 +32,9 @@ public record GameResponse(
                 game.getCurrentTurn(),
                 game.getStatus(),
                 game.getWinner(),
+                game.getEndReason(),
                 legalMoves,
-                game.getMoveHistory().size()
+                game.getMoveCount()
         );
     }
 }
