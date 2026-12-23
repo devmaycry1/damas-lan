@@ -85,15 +85,21 @@ function EndGameOverlay({
                     <div className={styles.statsGrid}>
                         <div className={styles.statBox}>
                             <b className={styles.statValue}>{moveCount}</b>
-                            <span className={styles.statLabel}>jogadas</span>
+                            <span className={styles.statLabel}>
+                                {moveCount === 1 ? 'jogada' : 'jogadas'}
+                            </span>
                         </div>
                         <div className={styles.statBox}>
                             <b className={styles.statValue}>{capturesCount}</b>
-                            <span className={styles.statLabel}>capturas</span>
+                            <span className={styles.statLabel}>
+                                {capturesCount === 1 ? 'captura' : 'capturas'}
+                            </span>
                         </div>
                         <div className={styles.statBox}>
                             <b className={styles.statValue}>{queensCount}</b>
-                            <span className={styles.statLabel}>damas</span>
+                            <span className={styles.statLabel}>
+                                {queensCount === 1 ? 'dama' : 'damas'}
+                            </span>
                         </div>
                     </div>
 

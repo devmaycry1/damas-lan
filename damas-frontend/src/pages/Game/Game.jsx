@@ -204,6 +204,7 @@ function countQueens(board, color) {
 function PlayerCard({name, pieceColor, capturedCount, isActive, className}) {
     const capturedCircleClass =
         pieceColor === 'WHITE' ? styles.capturedBlackDot : styles.capturedWhiteDot;
+    const colorLabel = pieceColor === 'WHITE' ? 'claras' : 'escuras';
 
     return (
         <div
@@ -218,21 +219,27 @@ function PlayerCard({name, pieceColor, capturedCount, isActive, className}) {
                 aria-hidden="true"
             />
             <div className={styles.cardInfo}>
-                <b className={styles.cardName}>{name}</b>
-                <div
-                    className={styles.capturedRow}
-                    role="img"
-                    aria-label={`${capturedCount} ${capturedCount === 1 ? 'peça capturada' : 'peças capturadas'}`}
-                >
-                    {Array.from({length: capturedCount}, (_, idx) => (
-                        <span key={idx} className={capturedCircleClass} />
-                    ))}
+                <div className={styles.cardHeading}>
+                    <b className={styles.cardName} title={name}>
+                        <span className={styles.cardNickname}>{name}</span>
+                        <span className={styles.cardColor}>({colorLabel})</span>
+                    </b>
                 </div>
-                <span className={styles.capturedTextDesktop}>
-                    capturou {capturedCount} {capturedCount === 1 ? 'peça' : 'peças'}
-                </span>
+                <div className={styles.cardDetails}>
+                    <div
+                        className={styles.capturedRow}
+                        role="img"
+                        aria-label={`${capturedCount} ${capturedCount === 1 ? 'peça capturada' : 'peças capturadas'}`}
+                    >
+                        {Array.from({length: capturedCount}, (_, idx) => (
+                            <span key={idx} className={capturedCircleClass} />
+                        ))}
+                    </div>
+                    <span className={styles.capturedTextDesktop}>
+                        capturou {capturedCount} {capturedCount === 1 ? 'peça' : 'peças'}
+                    </span>
+                </div>
             </div>
-            <b className={styles.capturedCountMobile}>{capturedCount}</b>
         </div>
     );
 }
@@ -742,8 +749,10 @@ function Game() {
     const topColor = bottomColor === 'WHITE' ? 'BLACK' : 'WHITE';
 
     const bottomName = session?.playerToken
-        ? `Você (${bottomColor === 'WHITE' ? 'claras' : 'escuras'})`
-        : `${room?.whiteNickname || 'Jogador 1'} (claras)`;
+        ? 'Você'
+        : bottomColor === 'WHITE'
+            ? room?.whiteNickname || 'Jogador 1'
+            : room?.blackNickname || 'Aguardando...';
     const topName =
         topColor === 'WHITE'
             ? room?.whiteNickname || 'Jogador 1'
