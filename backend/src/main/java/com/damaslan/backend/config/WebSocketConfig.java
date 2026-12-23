@@ -29,10 +29,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         }
 
         registry.addEndpoint("/ws")
-                .setAllowedOriginPatterns(
-                        "https://damas-lan.vercel.app",
-                        "http://localhost:5173"
-                )
+                .setAllowedOriginPatterns(origins)
                 .withSockJS();
     }
 }

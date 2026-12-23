@@ -1,7 +1,8 @@
-import {useState} from 'react';
-import {Alert, Button, TextField} from '@mui/material';
+import {useRef, useState} from 'react';
+import {Alert, Button, CircularProgress, TextField} from '@mui/material';
 import {useNavigate} from 'react-router-dom';
 import {createRoom, joinRoom} from '../../services/api';
+import {requestWithTimeout} from '../../utils/requestWithTimeout';
 import styles from './Home.module.css';
 
 const DESKTOP_PIECES = {
@@ -66,8 +67,11 @@ function Home() {
     const navigate = useNavigate();
     const [nickname, setNickname] = useState('');
     const [roomCode, setRoomCode] = useState('');
-    const [loading, setLoading] = useState(false);
+    const [loadingAction, setLoadingAction] = useState('');
+    const [slowRequest, setSlowRequest] = useState(false);
     const [error, setError] = useState('');
+    const requestInProgressRef = useRef(false);
+    const loading = Boolean(loadingAction);
 
     function savePlayerSession(roomData) {
         sessionStorage.setItem(
@@ -84,36 +88,51 @@ function Home() {
     }
 
     async function handleCreateRoom() {
+        if (requestInProgressRef.current) return;
+        requestInProgressRef.current = true;
         setError('');
-        setLoading(true);
+        setSlowRequest(false);
+        setLoadingAction('create');
         try {
-            const data = await createRoom(nickname.trim() || undefined);
+            const data = await requestWithTimeout(
+                (signal) => createRoom(nickname.trim() || undefined, {signal}),
+                () => setSlowRequest(true)
+            );
             savePlayerSession(data);
             navigate(`/room/${data.roomCode}`);
         } catch (err) {
             setError(err.message);
         } finally {
-            setLoading(false);
+            requestInProgressRef.current = false;
+            setLoadingAction('');
         }
     }
 
     async function handleJoinRoom(event) {
         event.preventDefault();
+        if (requestInProgressRef.current) return;
         if (!roomCode.trim()) {
             setError('Digite o código da sala para entrar.');
             return;
         }
 
+        requestInProgressRef.current = true;
         setError('');
-        setLoading(true);
+        setSlowRequest(false);
+        setLoadingAction('join');
         try {
-            const data = await joinRoom(roomCode, nickname.trim() || undefined);
+            const data = await requestWithTimeout(
+                (signal) =>
+                    joinRoom(roomCode, nickname.trim() || undefined, {signal}),
+                () => setSlowRequest(true)
+            );
             savePlayerSession(data);
             navigate(`/room/${data.roomCode}`);
         } catch (err) {
             setError(err.message);
         } finally {
-            setLoading(false);
+            requestInProgressRef.current = false;
+            setLoadingAction('');
         }
     }
 
@@ -155,8 +174,12 @@ function Home() {
                             onClick={handleCreateRoom}
                             disabled={loading}
                             className={styles.createBtn}
+                            aria-live="polite"
                         >
-                            Criar nova sala
+                            {loadingAction === 'create' && (
+                                <CircularProgress size={18} color="inherit" aria-hidden="true" />
+                            )}
+                            {loadingAction === 'create' ? 'Criando sala...' : 'Criar nova sala'}
                         </Button>
 
                         <label htmlFor="room-code-input" className={`${styles.label} ${styles.codeLabel}`}>
@@ -177,11 +200,20 @@ function Home() {
                                 variant="outlined"
                                 disabled={loading}
                                 className={styles.enterBtn}
+                                aria-live="polite"
                             >
-                                Entrar
+                                {loadingAction === 'join' && (
+                                    <CircularProgress size={18} color="inherit" aria-hidden="true" />
+                                )}
+                                {loadingAction === 'join' ? 'Entrando...' : 'Entrar'}
                             </Button>
                         </form>
 
+                        {slowRequest && !error && (
+                            <Alert severity="info" role="status" aria-live="polite">
+                                O servidor está iniciando, pode levar um pouco.
+                            </Alert>
+                        )}
                         {error && (
                             <Alert severity="error" className={styles.error}>
                                 {error}

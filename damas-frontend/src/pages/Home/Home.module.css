@@ -74,6 +74,7 @@
     background-color: var(--accent-gold) !important;
     color: var(--text-on-gold) !important;
     min-height: 48px;
+    gap: 8px;
 }
 
 .createBtn:hover {
@@ -90,6 +91,9 @@
     color: var(--color-primary) !important;
     padding: 0 20px !important;
     white-space: nowrap;
+    min-width: 132px;
+    min-height: 48px;
+    gap: 6px;
 }
 
 .error {

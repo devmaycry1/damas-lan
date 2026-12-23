@@ -18,10 +18,14 @@ import {fetchRoom, joinRoom, leaveRoom} from '../../services/api';
 import {createRoomSocket, sendRoomMove} from '../../services/socket';
 import {
     playCaptureSound,
+    playDefeatSound,
     playMoveSound,
     playPromotionSound,
+    playQueenCaptureSound,
     prefersReducedMotion,
+    playVictorySound,
 } from '../../utils/soundUtils';
+import {requestWithTimeout} from '../../utils/requestWithTimeout';
 import styles from './Game.module.css';
 
 const INITIAL_PIECES_PER_SIDE = 12;
@@ -243,6 +247,12 @@ function Game() {
     const prevBoardRef = useRef(null);
     const animTimersRef = useRef([]);
     const soundEnabledRef = useRef(false);
+    const previousGameStatusRef = useRef(null);
+    const pendingEndSoundRef = useRef(false);
+    const hasConnectedRef = useRef(false);
+    const disconnectedRef = useRef(false);
+    const suppressEndSoundRef = useRef(false);
+    const joiningInviteRef = useRef(false);
 
     const normalizedCode = (roomCode || '').trim().toUpperCase();
     const [sessionVersion, setSessionVersion] = useState(0);
@@ -269,6 +279,7 @@ function Game() {
     const [observingOnly, setObservingOnly] = useState(false);
     const [inviteNickname, setInviteNickname] = useState('');
     const [joiningInvite, setJoiningInvite] = useState(false);
+    const [inviteSlowRequest, setInviteSlowRequest] = useState(false);
     const [inviteError, setInviteError] = useState('');
     const [snackbar, setSnackbar] = useState({open: false, message: '', severity: 'info'});
 
@@ -287,13 +298,17 @@ function Game() {
 
         const path = move.path?.length >= 2 ? move.path : [move.from, move.to];
         const captured = move.capturedPositions || [];
+        const capturedQueen = captured.some(
+            ({row, col}) => boardBefore?.[row]?.[col]?.type === 'QUEEN'
+        );
         const startPiece = boardBefore?.[move.from.row]?.[move.from.col];
         const endPiece = boardAfter?.[move.to.row]?.[move.to.col];
         const wasPromoted = startPiece?.type === 'PAWN' && endPiece?.type === 'QUEEN';
 
         if (prefersReducedMotion() || !startPiece) {
             if (soundEnabledRef.current) {
-                if (captured.length > 0) playCaptureSound();
+                if (capturedQueen) playQueenCaptureSound();
+                else if (captured.length > 0) playCaptureSound();
                 else playMoveSound();
                 if (wasPromoted) playPromotionSound();
             }
@@ -332,8 +347,11 @@ function Game() {
                         : prev
                 );
                 if (soundEnabledRef.current) {
-                    if (captured.length > 0) playCaptureSound();
-                    else playMoveSound();
+                    if (captured.length > 0) {
+                        if (!capturedQueen) playCaptureSound();
+                    } else {
+                        playMoveSound();
+                    }
                 }
             }, delay);
             animTimersRef.current.push(timerId);
@@ -349,6 +367,9 @@ function Game() {
                       }
                     : prev
             );
+            if (capturedQueen && soundEnabledRef.current) {
+                playQueenCaptureSound();
+            }
         }, landDelay);
         animTimersRef.current.push(landTimer);
 
@@ -393,10 +414,17 @@ function Game() {
 
     async function handleInviteJoin(event) {
         event.preventDefault();
+        if (joiningInviteRef.current) return;
+        joiningInviteRef.current = true;
         setInviteError('');
+        setInviteSlowRequest(false);
         setJoiningInvite(true);
         try {
-            const data = await joinRoom(normalizedCode, inviteNickname.trim() || undefined);
+            const data = await requestWithTimeout(
+                (signal) =>
+                    joinRoom(normalizedCode, inviteNickname.trim() || undefined, {signal}),
+                () => setInviteSlowRequest(true)
+            );
             const newSession = {
                 playerToken: data.playerToken,
                 playerColor: data.playerColor,
@@ -408,10 +436,12 @@ function Game() {
                 JSON.stringify(newSession)
             );
             setSessionVersion((prev) => prev + 1);
+            previousGameStatusRef.current = data.game.status;
             setRoom(data);
         } catch (err) {
             setInviteError(err.message);
         } finally {
+            joiningInviteRef.current = false;
             setJoiningInvite(false);
         }
     }
@@ -421,6 +451,11 @@ function Game() {
         pendingMoveRef.current = null;
         latestServerMoveCountRef.current = -1;
         animatedMoveCountRef.current = -1;
+        previousGameStatusRef.current = null;
+        pendingEndSoundRef.current = false;
+        hasConnectedRef.current = false;
+        disconnectedRef.current = false;
+        suppressEndSoundRef.current = false;
 
         async function init() {
             setLoading(true);
@@ -437,6 +472,9 @@ function Game() {
                     animatedMoveCountRef.current,
                     data.game.moveCount
                 );
+                if (previousGameStatusRef.current === null) {
+                    previousGameStatusRef.current = data.game.status;
+                }
                 prevBoardRef.current = data.game.board;
                 setRoom(data);
             } catch (err) {
@@ -451,12 +489,34 @@ function Game() {
 
         const client = createRoomSocket({
             roomCode: normalizedCode,
-            onConnect: () => setConnected(true),
-            onDisconnect: () => setConnected(false),
+            onConnect: () => {
+                if (hasConnectedRef.current && disconnectedRef.current) {
+                    suppressEndSoundRef.current = true;
+                }
+                hasConnectedRef.current = true;
+                disconnectedRef.current = false;
+                setConnected(true);
+            },
+            onDisconnect: () => {
+                disconnectedRef.current = true;
+                setConnected(false);
+            },
             onRoomUpdate: (updatedRoom) => {
                 if (!active) return;
                 const moveCount = updatedRoom.game.moveCount;
                 if (moveCount < latestServerMoveCountRef.current) return;
+
+                const previousStatus = previousGameStatusRef.current;
+                const suppressEndSound = suppressEndSoundRef.current;
+                suppressEndSoundRef.current = false;
+                previousGameStatusRef.current = updatedRoom.game.status;
+                if (
+                    previousStatus === 'IN_PROGRESS' &&
+                    updatedRoom.game.status === 'FINISHED' &&
+                    !suppressEndSound
+                ) {
+                    pendingEndSoundRef.current = true;
+                }
 
                 const pendingMove = pendingMoveRef.current;
                 if (pendingMove && moveCount <= pendingMove.previousMoveCount) return;
@@ -705,6 +765,18 @@ function Game() {
     }, [game]);
 
     const showEndOverlay = game?.status === 'FINISHED' && !animState && !promotedSquare;
+    useEffect(() => {
+        if (!showEndOverlay || !pendingEndSoundRef.current) return undefined;
+
+        const timer = setTimeout(() => {
+            pendingEndSoundRef.current = false;
+            if (!session?.playerToken || !soundEnabledRef.current) return;
+            if (session.playerColor === game.winner) playVictorySound();
+            else playDefeatSound();
+        }, 950);
+        return () => clearTimeout(timer);
+    }, [showEndOverlay, game?.winner, session?.playerColor, session?.playerToken]);
+
     const statsColor = session?.playerColor || game?.winner || 'WHITE';
     const endOverlayCaptures = statsColor === 'WHITE' ? whiteCaptured : blackCaptured;
     const endOverlayQueens = countQueens(game?.board, statsColor);
@@ -750,13 +822,16 @@ function Game() {
                     className={`${styles.headerBtn} ${styles.mobileSoundBtn}`}
                     aria-label={soundEnabled ? 'Som ligado' : 'Som desligado'}
                 >
-                    {soundEnabled ? 'Som on' : 'Som'}
+                    {soundEnabled ? 'Som ligado' : 'Som desligado'}
                 </Button>
             </header>
 
             {loading && (
-                <div className={styles.centerState}>
-                    <CircularProgress sx={{color: '#FFC94D'}} />
+                <div className={styles.centerState} role="status" aria-live="polite">
+                    <CircularProgress
+                        sx={{color: '#FFC94D'}}
+                        aria-label="Carregando os dados da sala"
+                    />
                 </div>
             )}
 
@@ -789,18 +864,28 @@ function Game() {
                             slotProps={{htmlInput: {maxLength: 20}}}
                         />
                         {inviteError && <Alert severity="error">{inviteError}</Alert>}
+                        {inviteSlowRequest && !inviteError && (
+                            <Alert severity="info" role="status" aria-live="polite">
+                                O servidor está iniciando, pode levar um pouco.
+                            </Alert>
+                        )}
                         <Button
                             type="submit"
                             variant="contained"
                             disabled={joiningInvite}
                             className={styles.goldBtn}
+                            aria-live="polite"
                         >
-                            Entrar na partida
+                            {joiningInvite && (
+                                <CircularProgress size={18} color="inherit" aria-hidden="true" />
+                            )}
+                            {joiningInvite ? 'Entrando...' : 'Entrar na partida'}
                         </Button>
                         <Button
                             type="button"
                             variant="text"
                             onClick={() => setObservingOnly(true)}
+                            disabled={joiningInvite}
                             sx={{color: '#2E5E4E'}}
                         >
                             Apenas observar

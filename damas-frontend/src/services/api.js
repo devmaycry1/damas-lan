@@ -23,17 +23,19 @@ async function request(path, options = {}) {
     return data;
 }
 
-export function createRoom(nickname) {
+export function createRoom(nickname, options = {}) {
     return request('/rooms', {
         method: 'POST',
         body: JSON.stringify({nickname}),
+        ...options,
     });
 }
 
-export function joinRoom(roomCode, nickname) {
+export function joinRoom(roomCode, nickname, options = {}) {
     return request(`/rooms/${roomCode.trim().toUpperCase()}/join`, {
         method: 'POST',
         body: JSON.stringify({nickname}),
+        ...options,
     });
 }
 

@@ -99,6 +99,7 @@
     background-color: var(--accent-gold) !important;
     color: var(--text-on-gold) !important;
     min-height: 48px;
+    gap: 8px;
 }
 
 /* Desktop 2-column arena using grid areas so mobile can reorder cleanly */
@@ -295,12 +296,13 @@
 
     .header {
         height: auto;
-        padding: 12px 14px;
+        padding: 12px 8px;
     }
 
     .headerBrand {
         align-items: center;
         text-align: center;
+        min-width: 0;
     }
 
     .headerTitle {
@@ -322,7 +324,14 @@
     .mobileSoundBtn {
         display: inline-flex !important;
         border-radius: 12px !important;
-        padding: 0 14px !important;
+        min-height: 48px !important;
+        padding: 0 8px !important;
+        flex: none;
+    }
+
+    .mobileSoundBtn {
+        white-space: nowrap;
+        font-size: 13px !important;
     }
 
     .arena {
