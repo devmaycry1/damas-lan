@@ -1,4 +1,27 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+:root {
+    --bg-green-light: #376B57;
+    --bg-green-dark: #1C3A30;
+    --color-primary: #2E5E4E;
+    --square-light: #EBDDBF;
+    --square-dark: #3F6B59;
+    --board-frame: #5A3A28;
+    --surface-panel: #FBF7EE;
+    --surface-footer: #EFE9DC;
+    --surface-stat: #F1E8D3;
+    --text-primary: #1F2421;
+    --text-muted: #4C5248;
+    --text-on-green: #F6EDD9;
+    --text-on-gold: #2A1D05;
+    --accent-gold: #FFC94D;
+    --accent-gold-border: #E0A63A;
+    --accent-gold-shadow: #B57A00;
+    --accent-capture: #FF7A5C;
+    --accent-last-move: #9C8F3F;
+    --border-subtle: #CFC5AE;
+    --border-input: #8A8577;
+    --font-display: 'Fraunces', serif;
+    --font-sans: 'Inter', sans-serif;
+}
 
 * {
     box-sizing: border-box;
@@ -7,9 +30,9 @@
 }
 
 body {
-    font-family: 'Inter', sans-serif;
-    background-color: #f4f1ea;
-    color: #1f2421;
+    font-family: var(--font-sans);
+    background: radial-gradient(circle at 35% 50%, var(--bg-green-light), var(--bg-green-dark));
+    color: var(--text-primary);
     min-height: 100vh;
 }
 

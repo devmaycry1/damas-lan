@@ -2,54 +2,137 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {
     Alert,
     Button,
-    Chip,
     CircularProgress,
-    Paper,
-    Typography,
+    Dialog,
+    DialogActions,
+    DialogContent,
+    DialogContentText,
+    DialogTitle,
+    Snackbar,
+    TextField,
 } from '@mui/material';
 import {useNavigate, useParams} from 'react-router-dom';
 import Board from '../../components/Board/Board';
-import { fetchRoom, leaveRoom } from '../../services/api';
+import {fetchRoom, joinRoom, leaveRoom} from '../../services/api';
 import {createRoomSocket, sendRoomMove} from '../../services/socket';
 import styles from './Game.module.css';
 
+const INITIAL_PIECES_PER_SIDE = 12;
 
-function getStatusFeedback(roomData, session) {
+function getStatusBanner(roomData, session, connected) {
+    if (!roomData?.game) {
+        return {
+            title: 'Conectando à sala...',
+            subtitle: 'Aguarde um instante.',
+        };
+    }
+
     const game = roomData.game;
     if (game.status === 'WAITING') {
         return {
-            severity: 'info',
-            text: `Aguardando o segundo jogador entrar com o código ${roomData.roomCode}.`,
+            title: 'Aguardando adversário',
+            subtitle: `Compartilhe o código ${roomData.roomCode} ou o link de convite.`,
         };
     }
     if (game.status === 'FINISHED') {
+        const winnerLabel = game.winner === 'WHITE' ? 'claras' : 'escuras';
+        const reasonText =
+            game.endReason === 'FORFEIT'
+                ? 'Partida encerrada por desistência.'
+                : 'O adversário ficou sem jogadas.';
         return {
-            severity: 'success',
-            text: `Fim de jogo! Vitória das peças ${game.winner === 'WHITE' ? 'claras' : 'escuras'}.`,
+            title: `Vitória das ${winnerLabel}!`,
+            subtitle: reasonText,
         };
     }
-    const isMyTurn = session?.playerColor === game.currentTurn;
+
+    const isObserver = !session?.playerToken;
+    const isMyTurn = !isObserver && session.playerColor === game.currentTurn;
     const hasMandatoryCapture =
-        isMyTurn && game.legalMoves.some((move) => move.capturedPositions?.length > 0);
+        isMyTurn && game.legalMoves?.some((move) => move.capturedPositions?.length > 0);
+
+    if (isObserver) {
+        return {
+            title: `Vez das ${game.currentTurn === 'WHITE' ? 'claras' : 'escuras'}`,
+            subtitle: connected
+                ? 'Você está observando esta partida.'
+                : 'Reconectando ao servidor...',
+        };
+    }
+
     if (hasMandatoryCapture) {
         return {
-            severity: 'warning',
-            text: 'Sua vez: captura obrigatória! Mova uma peça com anel dourado para o ponto marcado.',
+            title: 'Sua vez: captura obrigatória',
+            subtitle: 'Mova a peça com anel dourado para a casa marcada.',
         };
     }
+
+    if (isMyTurn) {
+        return {
+            title: 'Sua vez',
+            subtitle: 'Escolha uma peça com anel dourado para jogar.',
+        };
+    }
+
+    const turnColorLabel = game.currentTurn === 'WHITE' ? 'claras' : 'escuras';
     return {
-        severity: 'info',
-        text: isMyTurn
-            ? 'É a sua vez! Selecione uma peça com anel dourado para jogar.'
-            : `Aguardando a jogada das peças ${game.currentTurn === 'WHITE' ? 'claras' : 'escuras'}.`,
+        title: `Vez das ${turnColorLabel}`,
+        subtitle: connected
+            ? 'Aguardando a jogada do adversário.'
+            : 'Reconectando ao servidor...',
     };
+}
+
+function countRemainingPieces(board) {
+    let white = 0;
+    let black = 0;
+    if (!board) return {white, black};
+
+    board.forEach((row) => {
+        row.forEach((piece) => {
+            if (piece?.color === 'WHITE') white += 1;
+            if (piece?.color === 'BLACK') black += 1;
+        });
+    });
+    return {white, black};
+}
+
+function copyTextFallback(text) {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    try {
+        return document.execCommand('copy');
+    } catch {
+        return false;
+    } finally {
+        document.body.removeChild(textarea);
+    }
+}
+
+async function copyToClipboard(text) {
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {
+            return copyTextFallback(text);
+        }
+    }
+    return copyTextFallback(text);
 }
 
 function snapshotGame(game) {
     return {
         ...game,
         board: game.board.map((row) =>
-            row.map((piece) => piece ? {...piece} : null)
+            row.map((piece) => (piece ? {...piece} : null))
         ),
         legalMoves: game.legalMoves.map((move) => ({
             ...move,
@@ -80,8 +163,8 @@ function createOptimisticGame(game, from, to) {
 
     const promotionRow = piece.color === 'WHITE' ? 0 : board.length - 1;
     board[to.row][to.col] =
-        piece.type !== 'KING' && to.row === promotionRow
-            ? {...piece, type: 'KING'}
+        piece.type !== 'QUEEN' && to.row === promotionRow
+            ? {...piece, type: 'QUEEN'}
             : piece;
 
     return {
@@ -93,6 +176,42 @@ function createOptimisticGame(game, from, to) {
     };
 }
 
+function PlayerCard({name, pieceColor, capturedCount, isActive, className}) {
+    const capturedCircleClass =
+        pieceColor === 'WHITE' ? styles.capturedBlackDot : styles.capturedWhiteDot;
+
+    return (
+        <div
+            className={`${styles.playerCard} ${isActive ? styles.playerCardActive : ''} ${
+                className || ''
+            }`}
+        >
+            <div
+                className={`${styles.cardDisc} ${
+                    pieceColor === 'WHITE' ? styles.cardDiscWhite : styles.cardDiscBlack
+                }`}
+                aria-hidden="true"
+            />
+            <div className={styles.cardInfo}>
+                <b className={styles.cardName}>{name}</b>
+                <div
+                    className={styles.capturedRow}
+                    role="img"
+                    aria-label={`${capturedCount} ${capturedCount === 1 ? 'peça capturada' : 'peças capturadas'}`}
+                >
+                    {Array.from({length: capturedCount}, (_, idx) => (
+                        <span key={idx} className={capturedCircleClass} />
+                    ))}
+                </div>
+                <span className={styles.capturedTextDesktop}>
+                    capturou {capturedCount} {capturedCount === 1 ? 'peça' : 'peças'}
+                </span>
+            </div>
+            <b className={styles.capturedCountMobile}>{capturedCount}</b>
+        </div>
+    );
+}
+
 function Game() {
     const {roomCode} = useParams();
     const navigate = useNavigate();
@@ -101,34 +220,77 @@ function Game() {
     const latestServerMoveCountRef = useRef(-1);
 
     const normalizedCode = (roomCode || '').trim().toUpperCase();
+    const [sessionVersion, setSessionVersion] = useState(0);
     const session = useMemo(() => {
+        void sessionVersion;
         try {
             const raw = sessionStorage.getItem(`damas_session_${normalizedCode}`);
             return raw ? JSON.parse(raw) : null;
         } catch {
             return null;
         }
-    }, [normalizedCode]);
+    }, [normalizedCode, sessionVersion]);
 
     const [room, setRoom] = useState(null);
     const [selectedSquare, setSelectedSquare] = useState(null);
     const [connected, setConnected] = useState(false);
     const [loading, setLoading] = useState(true);
-    const [feedback, setFeedback] = useState({
-        severity: 'info',
-        text: 'Conectando à sala...',
-    });
+    const [loadError, setLoadError] = useState('');
+    const [soundEnabled, setSoundEnabled] = useState(false);
+    const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+    const [observingOnly, setObservingOnly] = useState(false);
+    const [inviteNickname, setInviteNickname] = useState('');
+    const [joiningInvite, setJoiningInvite] = useState(false);
+    const [inviteError, setInviteError] = useState('');
+    const [snackbar, setSnackbar] = useState({open: false, message: '', severity: 'info'});
 
-    async function handleLeave() {
-        if (session?.playerToken && game?.status === 'IN_PROGRESS') {
+    function showToast(message, severity = 'info') {
+        setSnackbar({open: true, message, severity});
+    }
+
+    async function performLeave() {
+        if (session?.playerToken && room?.game?.status === 'IN_PROGRESS') {
             try {
                 await leaveRoom(normalizedCode, session.playerToken);
             } catch {
-                // mesmo se falhar a chamada, permite sair da tela
+                // permite sair mesmo se a chamada falhar
             }
         }
         sessionStorage.removeItem(`damas_session_${normalizedCode}`);
         navigate('/');
+    }
+
+    function handleLeaveClick() {
+        if (session?.playerToken && room?.game?.status === 'IN_PROGRESS') {
+            setLeaveDialogOpen(true);
+            return;
+        }
+        performLeave();
+    }
+
+    async function handleInviteJoin(event) {
+        event.preventDefault();
+        setInviteError('');
+        setJoiningInvite(true);
+        try {
+            const data = await joinRoom(normalizedCode, inviteNickname.trim() || undefined);
+            const newSession = {
+                playerToken: data.playerToken,
+                playerColor: data.playerColor,
+                nickname:
+                    data.playerColor === 'WHITE' ? data.whiteNickname : data.blackNickname,
+            };
+            sessionStorage.setItem(
+                `damas_session_${data.roomCode}`,
+                JSON.stringify(newSession)
+            );
+            setSessionVersion((prev) => prev + 1);
+            setRoom(data);
+        } catch (err) {
+            setInviteError(err.message);
+        } finally {
+            setJoiningInvite(false);
+        }
     }
 
     useEffect(() => {
@@ -138,6 +300,7 @@ function Game() {
 
         async function init() {
             setLoading(true);
+            setLoadError('');
             try {
                 const data = await fetchRoom(normalizedCode);
                 if (!active) return;
@@ -147,10 +310,9 @@ function Game() {
                     data.game.moveCount
                 );
                 setRoom(data);
-                setFeedback(getStatusFeedback(data, session));
             } catch (err) {
                 if (!active) return;
-                setFeedback({severity: 'error', text: err.message});
+                setLoadError(err.message);
             } finally {
                 if (active) setLoading(false);
             }
@@ -177,7 +339,6 @@ function Game() {
                 pendingMoveRef.current = null;
                 setRoom(updatedRoom);
                 setSelectedSquare(null);
-                setFeedback(getStatusFeedback(updatedRoom, session));
             },
             onMoveRejected: (errorMsg) => {
                 if (!active) return;
@@ -191,10 +352,10 @@ function Game() {
                     );
                     setSelectedSquare(null);
                 }
-                setFeedback({severity: 'warning', text: errorMsg});
+                showToast(errorMsg, 'warning');
             },
             onError: (errorMsg) => {
-                setFeedback({severity: 'warning', text: errorMsg});
+                showToast(errorMsg, 'warning');
             },
         });
 
@@ -204,13 +365,14 @@ function Game() {
             active = false;
             client.deactivate();
         };
-    }, [normalizedCode, session]);
+    }, [normalizedCode]);
 
     const game = room?.game;
+    const myColor = session?.playerColor || 'WHITE';
     const flipped = session?.playerColor === 'BLACK';
     const isMyTurn =
         game?.status === 'IN_PROGRESS' &&
-        session?.playerColor &&
+        Boolean(session?.playerToken) &&
         session.playerColor === game.currentTurn;
 
     const hasMandatoryCapture = useMemo(
@@ -268,18 +430,12 @@ function Game() {
         if (!game || game.status !== 'IN_PROGRESS') return;
 
         if (!session?.playerToken) {
-            setFeedback({
-                severity: 'warning',
-                text: 'Você está apenas observando esta sala.',
-            });
+            showToast('Você está apenas observando esta sala.', 'info');
             return;
         }
 
         if (!isMyTurn) {
-            setFeedback({
-                severity: 'warning',
-                text: 'Aguarde a sua vez de jogar.',
-            });
+            showToast('Aguarde a sua vez de jogar.', 'warning');
             return;
         }
 
@@ -303,7 +459,6 @@ function Game() {
                 setRoom((currentRoom) =>
                     currentRoom ? {...currentRoom, game: optimisticGame} : currentRoom
                 );
-                setFeedback(getStatusFeedback({...room, game: optimisticGame}, session));
             }
 
             try {
@@ -323,7 +478,7 @@ function Game() {
                             : currentRoom
                     );
                 }
-                setFeedback({severity: 'error', text: err.message});
+                showToast(err.message, 'error');
             }
             return;
         }
@@ -336,10 +491,7 @@ function Game() {
             if (!canPlay) {
                 setSelectedSquare(null);
                 if (hasMandatoryCapture) {
-                    setFeedback({
-                        severity: 'warning',
-                        text: 'Captura obrigatória! Escolha uma peça com anel dourado.',
-                    });
+                    showToast('Captura obrigatória! Escolha uma peça com anel dourado.', 'warning');
                 }
                 return;
             }
@@ -354,101 +506,241 @@ function Game() {
         setSelectedSquare(null);
     }
 
-    async function handleCopyCode() {
-        try {
-            await navigator.clipboard.writeText(normalizedCode);
-            setFeedback({
-                severity: 'success',
-                text: `Código ${normalizedCode} copiado!`,
-            });
-        } catch {
-            setFeedback({
-                severity: 'info',
-                text: `Código da sala: ${normalizedCode}`,
-            });
+    async function handleCopyInviteLink() {
+        const inviteUrl = `${window.location.origin}/room/${normalizedCode}`;
+        const copied = await copyToClipboard(inviteUrl);
+        if (copied) {
+            showToast('Link de convite copiado!', 'success');
+        } else {
+            showToast(`Link da sala: ${inviteUrl}`, 'info');
         }
     }
 
+    const remaining = countRemainingPieces(game?.board);
+    const whiteCaptured = INITIAL_PIECES_PER_SIDE - remaining.black;
+    const blackCaptured = INITIAL_PIECES_PER_SIDE - remaining.white;
+
+    const bottomColor = myColor;
+    const topColor = bottomColor === 'WHITE' ? 'BLACK' : 'WHITE';
+
+    const bottomName = session?.playerToken
+        ? `Você (${bottomColor === 'WHITE' ? 'claras' : 'escuras'})`
+        : `${room?.whiteNickname || 'Jogador 1'} (claras)`;
+    const topName =
+        topColor === 'WHITE'
+            ? room?.whiteNickname || 'Jogador 1'
+            : room?.blackNickname || 'Aguardando...';
+
+    const bottomCaptured = bottomColor === 'WHITE' ? whiteCaptured : blackCaptured;
+    const topCaptured = topColor === 'WHITE' ? whiteCaptured : blackCaptured;
+
+    const isBottomActive = game?.status === 'IN_PROGRESS' && game.currentTurn === bottomColor;
+    const isTopActive = game?.status === 'IN_PROGRESS' && game.currentTurn === topColor;
+
+    const statusBanner = getStatusBanner(room, session, connected);
+    const needsInviteJoin =
+        !loading && room && game?.status === 'WAITING' && !session?.playerToken && !observingOnly;
+
     return (
-        <main className={styles.container}>
-            <div className={styles.header}>
-                <Button variant="text" onClick={handleLeave}>
-                    ← Sair
+        <main className={styles.page}>
+            <header className={styles.header}>
+                <Button
+                    variant="outlined"
+                    onClick={handleLeaveClick}
+                    className={`${styles.headerBtn} ${styles.mobileLeaveBtn}`}
+                >
+                    Sair
                 </Button>
-                <Typography variant="h6" fontWeight={700}>
-                    Sala {normalizedCode}
-                </Typography>
-                <Button variant="outlined" size="small" onClick={handleCopyCode}>
-                    Copiar Código
+
+                <div className={styles.headerBrand}>
+                    <h1 className={styles.headerTitle}>Damas LAN</h1>
+                    <span className={styles.headerRoomMobile}>Sala {normalizedCode}</span>
+                </div>
+
+                <b className={styles.headerRoomDesktop}>Sala {normalizedCode}</b>
+
+                <div className={styles.headerActionsDesktop}>
+                    <Button
+                        variant="outlined"
+                        onClick={() => setSoundEnabled((prev) => !prev)}
+                        className={styles.headerBtn}
+                    >
+                        {soundEnabled ? 'Som ligado' : 'Som desligado'}
+                    </Button>
+                    <Button
+                        variant="outlined"
+                        onClick={handleLeaveClick}
+                        className={styles.headerBtn}
+                    >
+                        Sair
+                    </Button>
+                </div>
+
+                <Button
+                    variant="outlined"
+                    onClick={() => setSoundEnabled((prev) => !prev)}
+                    className={`${styles.headerBtn} ${styles.mobileSoundBtn}`}
+                    aria-label={soundEnabled ? 'Som ligado' : 'Som desligado'}
+                >
+                    {soundEnabled ? 'Som on' : 'Som'}
                 </Button>
-            </div>
+            </header>
 
-            {loading && <CircularProgress sx={{mt: 4}}/>}
-
-            {!loading && room && game && (
-                <>
-                    <Paper elevation={1} className={styles.statusBar}>
-                        <div className={styles.statusRow}>
-                            <Typography variant="body2">
-                                <strong>Claras:</strong> {room.whiteNickname} &nbsp;|&nbsp;{' '}
-                                <strong>Escuras:</strong> {room.blackNickname || 'Aguardando...'}
-                            </Typography>
-                            <Chip
-                                label={connected ? 'Online' : 'Reconectando...'}
-                                color={connected ? 'success' : 'warning'}
-                                size="small"
-                                variant="outlined"
-                            />
-                        </div>
-
-                        <div className={styles.statusRow}>
-                            <Typography variant="body2">
-                                Você:{' '}
-                                <strong>
-                                    {session?.playerColor === 'WHITE'
-                                        ? 'Peças Claras'
-                                        : session?.playerColor === 'BLACK'
-                                            ? 'Peças Escuras'
-                                            : 'Observador'}
-                                </strong>
-                            </Typography>
-                            <Chip
-                                label={
-                                    game.status === 'WAITING'
-                                        ? 'Aguardando Jogador'
-                                        : game.status === 'FINISHED'
-                                            ? `Vencedor: ${game.winner === 'WHITE' ? 'Claras' : 'Escuras'}`
-                                            : game.currentTurn === 'WHITE'
-                                                ? 'Vez: Claras'
-                                                : 'Vez: Escuras'
-                                }
-                                color={
-                                    game.status === 'FINISHED'
-                                        ? 'success'
-                                        : game.currentTurn === 'WHITE'
-                                            ? 'default'
-                                            : 'primary'
-                                }
-                                size="small"
-                            />
-                        </div>
-                    </Paper>
-
-                    <Board
-                        board={game.board}
-                        flipped={flipped}
-                        selectedSquare={selectedSquare}
-                        validTargets={validTargets}
-                        playableSquares={playableSquares}
-                        capturableSquares={capturableSquares}
-                        onSquareClick={handleSquareClick}
-                    />
-                </>
+            {loading && (
+                <div className={styles.centerState}>
+                    <CircularProgress sx={{color: '#FFC94D'}} />
+                </div>
             )}
 
-            <Alert severity={feedback.severity} className={styles.feedback}>
-                {feedback.text}
-            </Alert>
+            {!loading && loadError && (
+                <div className={styles.centerState}>
+                    <div className={styles.inviteCard}>
+                        <Alert severity="error">{loadError}</Alert>
+                        <Button variant="contained" onClick={() => navigate('/')} className={styles.goldBtn}>
+                            Voltar ao início
+                        </Button>
+                    </div>
+                </div>
+            )}
+
+            {!loading && needsInviteJoin && (
+                <div className={styles.centerState}>
+                    <form className={styles.inviteCard} onSubmit={handleInviteJoin}>
+                        <h2 className={styles.inviteTitle}>Entrar na sala {normalizedCode}</h2>
+                        <p className={styles.inviteText}>
+                            {room.whiteNickname} está aguardando um adversário.
+                        </p>
+                        <label htmlFor="invite-nickname" className={styles.inviteLabel}>
+                            Seu apelido (opcional)
+                        </label>
+                        <TextField
+                            id="invite-nickname"
+                            fullWidth
+                            value={inviteNickname}
+                            onChange={(e) => setInviteNickname(e.target.value)}
+                            slotProps={{htmlInput: {maxLength: 20}}}
+                        />
+                        {inviteError && <Alert severity="error">{inviteError}</Alert>}
+                        <Button
+                            type="submit"
+                            variant="contained"
+                            disabled={joiningInvite}
+                            className={styles.goldBtn}
+                        >
+                            Entrar na partida
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="text"
+                            onClick={() => setObservingOnly(true)}
+                            sx={{color: '#2E5E4E'}}
+                        >
+                            Apenas observar
+                        </Button>
+                    </form>
+                </div>
+            )}
+
+            {!loading && !loadError && room && game && !needsInviteJoin && (
+                <div className={styles.arena}>
+                    <div className={styles.boardSlot}>
+                        <Board
+                            board={game.board}
+                            flipped={flipped}
+                            selectedSquare={selectedSquare}
+                            validTargets={validTargets}
+                            playableSquares={playableSquares}
+                            capturableSquares={capturableSquares}
+                            onSquareClick={handleSquareClick}
+                        />
+                    </div>
+
+                    <PlayerCard
+                        name={topName}
+                        pieceColor={topColor}
+                        capturedCount={topCaptured}
+                        isActive={isTopActive}
+                        className={styles.opponentSlot}
+                    />
+
+                    <div className={styles.statusSlot} role="status" aria-live="polite">
+                        <b className={styles.statusTitle}>{statusBanner.title}</b>
+                        <span className={styles.statusSubtitle}>{statusBanner.subtitle}</span>
+                    </div>
+
+                    <PlayerCard
+                        name={bottomName}
+                        pieceColor={bottomColor}
+                        capturedCount={bottomCaptured}
+                        isActive={isBottomActive}
+                        className={styles.selfSlot}
+                    />
+
+                    <Button
+                        variant="contained"
+                        onClick={handleCopyInviteLink}
+                        className={styles.inviteBtn}
+                    >
+                        Copiar link de convite
+                    </Button>
+
+                    <div className={styles.legend}>
+                        <div className={styles.legendItem}>
+                            <span className={styles.legendPlayable} aria-hidden="true" />
+                            <span>Pode jogar</span>
+                        </div>
+                        <div className={styles.legendItem}>
+                            <span className={styles.legendCapturable} aria-hidden="true" />
+                            <span>Será capturada</span>
+                        </div>
+                        <div className={styles.legendItem}>
+                            <span className={styles.legendLastMove} aria-hidden="true" />
+                            <span>Última jogada</span>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            <Dialog
+                open={leaveDialogOpen}
+                onClose={() => setLeaveDialogOpen(false)}
+                aria-labelledby="leave-dialog-title"
+            >
+                <DialogTitle id="leave-dialog-title">Sair da partida?</DialogTitle>
+                <DialogContent>
+                    <DialogContentText>
+                        Se você sair agora, a partida será encerrada por desistência e o adversário vencerá.
+                    </DialogContentText>
+                </DialogContent>
+                <DialogActions sx={{px: 3, pb: 2}}>
+                    <Button onClick={() => setLeaveDialogOpen(false)} sx={{color: '#2E5E4E'}}>
+                        Continuar jogando
+                    </Button>
+                    <Button
+                        onClick={performLeave}
+                        variant="contained"
+                        color="error"
+                        sx={{color: '#FFFFFF'}}
+                    >
+                        Sair da sala
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            <Snackbar
+                open={snackbar.open}
+                autoHideDuration={3000}
+                onClose={() => setSnackbar((prev) => ({...prev, open: false}))}
+                anchorOrigin={{vertical: 'bottom', horizontal: 'center'}}
+            >
+                <Alert
+                    onClose={() => setSnackbar((prev) => ({...prev, open: false}))}
+                    severity={snackbar.severity}
+                    variant="filled"
+                >
+                    {snackbar.message}
+                </Alert>
+            </Snackbar>
         </main>
     );
 }

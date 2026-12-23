@@ -11,29 +11,27 @@
 }
 
 .light {
-    background-color: #e6dcc8;
+    background-color: var(--square-light);
 }
 
 .dark {
-    background-color: #4f7363;
+    background-color: var(--square-dark);
     cursor: pointer;
 }
 
 .dark:hover {
-    background-color: #598270;
+    filter: brightness(1.06);
 }
 
 .selected {
-    outline: 3px solid #d9a441;
-    outline-offset: -3px;
     z-index: 1;
 }
 
 .hintDot {
-    width: 28%;
-    height: 28%;
+    width: 36%;
+    height: 36%;
     border-radius: 50%;
-    background-color: rgba(217, 164, 65, 0.85);
-    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.15);
+    background-color: var(--accent-gold);
+    box-shadow: 0 0 0 8px rgba(255, 201, 77, 0.35);
     pointer-events: none;
 }
