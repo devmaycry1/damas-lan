@@ -7,12 +7,54 @@
     box-shadow: 0 18px 40px rgba(50, 30, 15, 0.3);
 }
 
+.boardStage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+}
+
 .board {
     display: grid;
     grid-template-columns: repeat(8, 1fr);
     width: 100%;
-    aspect-ratio: 1 / 1;
+    height: 100%;
     overflow: hidden;
+}
+
+.movingLayer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 12.5%;
+    height: 12.5%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 3;
+    transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shake {
+    animation: boardShake 0.36s ease-in-out;
+}
+
+@keyframes boardShake {
+    0%, 100% {
+        transform: translateX(0);
+    }
+    20% {
+        transform: translateX(-7px);
+    }
+    40% {
+        transform: translateX(7px);
+    }
+    60% {
+        transform: translateX(-5px);
+    }
+    80% {
+        transform: translateX(5px);
+    }
 }
 
 .rowLabels {
@@ -66,5 +108,15 @@
         right: 10px;
         bottom: 3px;
         font-size: 11px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .movingLayer {
+        transition: none !important;
+    }
+
+    .shake {
+        animation: none !important;
     }
 }

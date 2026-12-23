@@ -44,6 +44,21 @@
     animation: none;
 }
 
+.lifted {
+    transform: translateY(-6px) scale(1.1);
+    box-shadow: 0 10px 16px rgba(0, 0, 0, 0.35);
+    outline: 4px solid var(--accent-gold);
+    outline-offset: 2px;
+}
+
+.gone {
+    animation: pieceGone 0.38s ease-in forwards;
+}
+
+.promoted {
+    animation: promotePop 0.45s ease-out;
+}
+
 .crown {
     font-size: clamp(1.1rem, 2.2vw, 1.75rem);
     line-height: 1;
@@ -53,6 +68,30 @@
 @keyframes pulsePiece {
     50% {
         transform: translateY(-4px);
+    }
+}
+
+@keyframes pieceGone {
+    30% {
+        transform: scale(1.22);
+    }
+    to {
+        transform: scale(0);
+        opacity: 0;
+    }
+}
+
+@keyframes promotePop {
+    0% {
+        transform: scale(0.9);
+        box-shadow: 0 0 0 0 rgba(255, 201, 77, 0.8);
+    }
+    50% {
+        transform: scale(1.16);
+        box-shadow: 0 0 0 10px rgba(255, 201, 77, 0.35);
+    }
+    100% {
+        transform: scale(1);
     }
 }
 

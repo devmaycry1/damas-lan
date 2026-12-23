@@ -17,6 +17,11 @@
 .dark {
     background-color: var(--square-dark);
     cursor: pointer;
+    transition: background-color 0.25s ease;
+}
+
+.lastMove {
+    background-color: var(--accent-last-move);
 }
 
 .dark:hover {

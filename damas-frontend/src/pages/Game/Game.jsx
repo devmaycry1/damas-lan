@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
     Alert,
     Button,
@@ -13,8 +13,10 @@ import {
 } from '@mui/material';
 import {useNavigate, useParams} from 'react-router-dom';
 import Board from '../../components/Board/Board';
+import EndGameOverlay from '../../components/EndGameOverlay/EndGameOverlay';
 import {fetchRoom, joinRoom, leaveRoom} from '../../services/api';
 import {createRoomSocket, sendRoomMove} from '../../services/socket';
+import {playCaptureSound, playMoveSound, prefersReducedMotion} from '../../utils/soundUtils';
 import styles from './Game.module.css';
 
 const INITIAL_PIECES_PER_SIDE = 12;
@@ -171,9 +173,23 @@ function createOptimisticGame(game, from, to) {
         ...game,
         board,
         currentTurn: game.currentTurn === 'WHITE' ? 'BLACK' : 'WHITE',
+        lastMove: move,
         legalMoves: [],
         moveCount: game.moveCount + 1,
     };
+}
+
+function countQueens(board, color) {
+    if (!board || !color) return 0;
+    let total = 0;
+    board.forEach((row) => {
+        row.forEach((piece) => {
+            if (piece?.color === color && piece?.type === 'QUEEN') {
+                total += 1;
+            }
+        });
+    });
+    return total;
 }
 
 function PlayerCard({name, pieceColor, capturedCount, isActive, className}) {
@@ -218,6 +234,10 @@ function Game() {
     const socketRef = useRef(null);
     const pendingMoveRef = useRef(null);
     const latestServerMoveCountRef = useRef(-1);
+    const animatedMoveCountRef = useRef(-1);
+    const prevBoardRef = useRef(null);
+    const animTimersRef = useRef([]);
+    const soundEnabledRef = useRef(false);
 
     const normalizedCode = (roomCode || '').trim().toUpperCase();
     const [sessionVersion, setSessionVersion] = useState(0);
@@ -237,12 +257,104 @@ function Game() {
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState('');
     const [soundEnabled, setSoundEnabled] = useState(false);
+    const [animState, setAnimState] = useState(null);
+    const [promotedSquare, setPromotedSquare] = useState(null);
+    const [shakeBoard, setShakeBoard] = useState(false);
     const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
     const [observingOnly, setObservingOnly] = useState(false);
     const [inviteNickname, setInviteNickname] = useState('');
     const [joiningInvite, setJoiningInvite] = useState(false);
     const [inviteError, setInviteError] = useState('');
     const [snackbar, setSnackbar] = useState({open: false, message: '', severity: 'info'});
+
+    useEffect(() => {
+        soundEnabledRef.current = soundEnabled;
+    }, [soundEnabled]);
+
+    const clearAnimationTimers = useCallback(() => {
+        animTimersRef.current.forEach((id) => clearTimeout(id));
+        animTimersRef.current = [];
+    }, []);
+
+    const runMoveAnimation = useCallback((move, boardBefore, boardAfter) => {
+        clearAnimationTimers();
+        if (!move || !boardBefore) return;
+
+        const path = move.path?.length >= 2 ? move.path : [move.from, move.to];
+        const captured = move.capturedPositions || [];
+        const startPiece = boardBefore?.[move.from.row]?.[move.from.col];
+        const endPiece = boardAfter?.[move.to.row]?.[move.to.col];
+        const wasPromoted = startPiece?.type === 'PAWN' && endPiece?.type === 'QUEEN';
+
+        if (prefersReducedMotion() || !startPiece) {
+            if (soundEnabledRef.current) {
+                if (captured.length > 0) playCaptureSound();
+                else playMoveSound();
+            }
+            return;
+        }
+
+        const animBoard = boardBefore.map((row) => row.slice());
+        animBoard[move.from.row][move.from.col] = null;
+
+        setAnimState({
+            board: animBoard,
+            movingPiece: {...startPiece, row: path[0].row, col: path[0].col},
+            capturingSquares: [],
+        });
+
+        const hopDuration = 320;
+        for (let step = 1; step < path.length; step++) {
+            const delay = (step - 1) * hopDuration + 20;
+            const targetPos = path[step];
+            const timerId = setTimeout(() => {
+                setAnimState((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              movingPiece: {
+                                  ...prev.movingPiece,
+                                  row: targetPos.row,
+                                  col: targetPos.col,
+                              },
+                          }
+                        : prev
+                );
+                if (soundEnabledRef.current) {
+                    if (captured.length > 0) playCaptureSound();
+                    else playMoveSound();
+                }
+            }, delay);
+            animTimersRef.current.push(timerId);
+        }
+
+        const landDelay = (path.length - 1) * hopDuration + 40;
+        const landTimer = setTimeout(() => {
+            setAnimState((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          movingPiece: wasPromoted
+                              ? {...prev.movingPiece, type: 'QUEEN'}
+                              : prev.movingPiece,
+                          capturingSquares: captured,
+                      }
+                    : prev
+            );
+        }, landDelay);
+        animTimersRef.current.push(landTimer);
+
+        const finishDelay = landDelay + (captured.length > 0 ? 380 : 80);
+        const finishTimer = setTimeout(() => {
+            setAnimState(null);
+            if (wasPromoted) {
+                setPromotedSquare(move.to);
+                const promoTimer = setTimeout(() => setPromotedSquare(null), 500);
+                animTimersRef.current.push(promoTimer);
+            }
+        }, finishDelay);
+        animTimersRef.current.push(finishTimer);
+    }, [clearAnimationTimers]);
 
     function showToast(message, severity = 'info') {
         setSnackbar({open: true, message, severity});
@@ -297,6 +409,7 @@ function Game() {
         let active = true;
         pendingMoveRef.current = null;
         latestServerMoveCountRef.current = -1;
+        animatedMoveCountRef.current = -1;
 
         async function init() {
             setLoading(true);
@@ -309,6 +422,11 @@ function Game() {
                     latestServerMoveCountRef.current,
                     data.game.moveCount
                 );
+                animatedMoveCountRef.current = Math.max(
+                    animatedMoveCountRef.current,
+                    data.game.moveCount
+                );
+                prevBoardRef.current = data.game.board;
                 setRoom(data);
             } catch (err) {
                 if (!active) return;
@@ -332,19 +450,38 @@ function Game() {
                 const pendingMove = pendingMoveRef.current;
                 if (pendingMove && moveCount <= pendingMove.previousMoveCount) return;
 
+                const boardBefore = prevBoardRef.current;
                 latestServerMoveCountRef.current = Math.max(
                     latestServerMoveCountRef.current,
                     moveCount
                 );
                 pendingMoveRef.current = null;
+                prevBoardRef.current = updatedRoom.game.board;
+
+                if (
+                    updatedRoom.game.lastMove &&
+                    moveCount > animatedMoveCountRef.current
+                ) {
+                    animatedMoveCountRef.current = moveCount;
+                    runMoveAnimation(
+                        updatedRoom.game.lastMove,
+                        boardBefore,
+                        updatedRoom.game.board
+                    );
+                }
+
                 setRoom(updatedRoom);
                 setSelectedSquare(null);
             },
             onMoveRejected: (errorMsg) => {
                 if (!active) return;
+                clearAnimationTimers();
+                setAnimState(null);
                 const pendingMove = pendingMoveRef.current;
                 if (pendingMove) {
                     pendingMoveRef.current = null;
+                    animatedMoveCountRef.current = pendingMove.previousMoveCount;
+                    prevBoardRef.current = pendingMove.previousGame.board;
                     setRoom((currentRoom) =>
                         currentRoom
                             ? {...currentRoom, game: pendingMove.previousGame}
@@ -352,6 +489,8 @@ function Game() {
                     );
                     setSelectedSquare(null);
                 }
+                setShakeBoard(true);
+                setTimeout(() => setShakeBoard(false), 380);
                 showToast(errorMsg, 'warning');
             },
             onError: (errorMsg) => {
@@ -363,9 +502,10 @@ function Game() {
 
         return () => {
             active = false;
+            clearAnimationTimers();
             client.deactivate();
         };
-    }, [normalizedCode]);
+    }, [normalizedCode, clearAnimationTimers, runMoveAnimation]);
 
     const game = room?.game;
     const myColor = session?.playerColor || 'WHITE';
@@ -456,6 +596,13 @@ function Game() {
             setSelectedSquare(null);
 
             if (optimisticGame) {
+                animatedMoveCountRef.current = optimisticGame.moveCount;
+                prevBoardRef.current = optimisticGame.board;
+                runMoveAnimation(
+                    optimisticGame.lastMove,
+                    previousGame.board,
+                    optimisticGame.board
+                );
                 setRoom((currentRoom) =>
                     currentRoom ? {...currentRoom, game: optimisticGame} : currentRoom
                 );
@@ -540,6 +687,16 @@ function Game() {
     const statusBanner = getStatusBanner(room, session, connected);
     const needsInviteJoin =
         !loading && room && game?.status === 'WAITING' && !session?.playerToken && !observingOnly;
+
+    const lastMoveSquares = useMemo(() => {
+        if (!game?.lastMove) return [];
+        return [game.lastMove.from, game.lastMove.to];
+    }, [game]);
+
+    const showEndOverlay = game?.status === 'FINISHED' && !animState;
+    const statsColor = session?.playerColor || game?.winner || 'WHITE';
+    const endOverlayCaptures = statsColor === 'WHITE' ? whiteCaptured : blackCaptured;
+    const endOverlayQueens = countQueens(game?.board, statsColor);
 
     return (
         <main className={styles.page}>
@@ -645,12 +802,30 @@ function Game() {
                 <div className={styles.arena}>
                     <div className={styles.boardSlot}>
                         <Board
-                            board={game.board}
+                            board={animState ? animState.board : game.board}
                             flipped={flipped}
-                            selectedSquare={selectedSquare}
-                            validTargets={validTargets}
-                            playableSquares={playableSquares}
-                            capturableSquares={capturableSquares}
+                            selectedSquare={animState ? null : selectedSquare}
+                            validTargets={animState ? [] : validTargets}
+                            playableSquares={animState ? [] : playableSquares}
+                            capturableSquares={animState ? [] : capturableSquares}
+                            lastMoveSquares={lastMoveSquares}
+                            movingPiece={animState?.movingPiece || null}
+                            capturingSquares={animState?.capturingSquares || []}
+                            promotedSquare={promotedSquare}
+                            shake={shakeBoard}
+                            overlay={
+                                showEndOverlay ? (
+                                    <EndGameOverlay
+                                        winner={game.winner}
+                                        endReason={game.endReason}
+                                        playerColor={session?.playerColor || null}
+                                        moveCount={game.moveCount}
+                                        capturesCount={endOverlayCaptures}
+                                        queensCount={endOverlayQueens}
+                                        onBackHome={() => navigate('/')}
+                                    />
+                                ) : null
+                            }
                             onSquareClick={handleSquareClick}
                         />
                     </div>

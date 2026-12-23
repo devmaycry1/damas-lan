@@ -10,6 +10,7 @@ public record GameResponse(
         GameStatus status,
         PieceColor winner,
         GameEndReason endReason,
+        MoveDto lastMove,
         List<MoveDto> legalMoves,
         int moveCount
 ) {
@@ -27,12 +28,18 @@ public record GameResponse(
                 .map(MoveDto::from)
                 .toList();
 
+        List<Move> history = game.getMoveHistory();
+        MoveDto lastMove = history.isEmpty()
+                ? null
+                : MoveDto.from(history.get(history.size() - 1));
+
         return new GameResponse(
                 boardDto,
                 game.getCurrentTurn(),
                 game.getStatus(),
                 game.getWinner(),
                 game.getEndReason(),
+                lastMove,
                 legalMoves,
                 game.getMoveCount()
         );

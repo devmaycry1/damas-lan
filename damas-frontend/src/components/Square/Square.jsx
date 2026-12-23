@@ -11,11 +11,15 @@ function Square({
     isValidTarget,
     isPlayable,
     isCapturable,
+    isLastMove,
+    isCapturingOut,
+    isPromoted,
     onClick,
 }) {
     const squareClass = [
         styles.square,
         isDark ? styles.dark : styles.light,
+        isLastMove ? styles.lastMove : '',
         isSelected ? styles.selected : '',
     ]
         .filter(Boolean)
@@ -36,6 +40,8 @@ function Square({
                     isSelected={isSelected}
                     isPlayable={isPlayable}
                     isCapturable={isCapturable}
+                    isCapturingOut={isCapturingOut}
+                    isPromoted={isPromoted}
                 />
             )}
             {!piece && isValidTarget && <span className={styles.hintDot} />}

@@ -1,6 +1,15 @@
 import styles from './Piece.module.css';
 
-function Piece({color, type, isSelected, isPlayable, isCapturable}) {
+function Piece({
+    color,
+    type,
+    isSelected,
+    isPlayable,
+    isCapturable,
+    isCapturingOut,
+    isPromoted,
+    isLifted,
+}) {
     const colorClass = color === 'WHITE' ? styles.white : styles.black;
     const isQueen = type === 'QUEEN';
     const stateClasses = [
@@ -8,6 +17,9 @@ function Piece({color, type, isSelected, isPlayable, isCapturable}) {
         isPlayable ? styles.playable : '',
         isCapturable ? styles.capturable : '',
         isSelected ? styles.selected : '',
+        isCapturingOut ? styles.gone : '',
+        isPromoted ? styles.promoted : '',
+        isLifted ? styles.lifted : '',
     ]
         .filter(Boolean)
         .join(' ');

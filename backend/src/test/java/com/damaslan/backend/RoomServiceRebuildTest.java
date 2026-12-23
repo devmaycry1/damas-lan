@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 @SpringBootTest
@@ -143,6 +144,42 @@ class RoomServiceRebuildTest {
         assertEquals(PieceColor.WHITE, reloaded.game().winner());
         assertEquals(GameEndReason.NO_MOVES, reloaded.game().endReason());
         assertEquals(1, reloaded.game().moveCount());
+        assertNull(reloaded.game().lastMove());
+    }
+
+    @Test
+    void shouldIncludeLastMoveWithPathAndCapturedPositionsInGameResponse() {
+        Board board = new Board();
+        board.setPiece(new Position(4, 3), new Piece(PieceColor.WHITE, PieceType.PAWN));
+        board.setPiece(new Position(3, 4), new Piece(PieceColor.BLACK, PieceType.PAWN));
+        board.setPiece(new Position(0, 1), new Piece(PieceColor.BLACK, PieceType.PAWN));
+
+        RoomModel entity = new RoomModel();
+        entity.setRoomCode("LASTM1");
+        entity.setWhitePlayerToken("w-token");
+        entity.setWhiteNickname("Alice");
+        entity.setBlackPlayerToken("b-token");
+        entity.setBlackNickname("Bob");
+        entity.setCurrentTurn(PieceColor.WHITE);
+        entity.setStatus(GameStatus.IN_PROGRESS);
+        entity.setBoardJson(boardJsonConverter.toJson(board));
+        roomRepository.save(entity);
+
+        RoomService active = newRestartedService();
+        assertNull(active.getRoomState("LASTM1").game().lastMove());
+
+        final RoomResponse[] broadcast = new RoomResponse[1];
+        active.applyMove(
+                "LASTM1",
+                new RoomMoveRequest("w-token", new PositionDto(4, 3), new PositionDto(2, 5)),
+                response -> broadcast[0] = response
+        );
+
+        assertNotNull(broadcast[0].game().lastMove());
+        assertEquals(new PositionDto(4, 3), broadcast[0].game().lastMove().from());
+        assertEquals(new PositionDto(2, 5), broadcast[0].game().lastMove().to());
+        assertEquals(2, broadcast[0].game().lastMove().path().size());
+        assertEquals(new PositionDto(3, 4), broadcast[0].game().lastMove().capturedPositions().get(0));
     }
 }
 
