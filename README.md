@@ -1,60 +1,62 @@
-# Damas Online
+# Damas LAN
 
-Jogo de damas brasileiras (8×8) para navegador, projetado inicialmente para partidas multiplayer entre dois dispositivos conectados à mesma rede local (LAN).
+Jogo de damas brasileiras (8×8) para navegador, projetado para partidas multiplayer em tempo real na rede local (LAN) ou na web.
 
-O projeto adota arquitetura **cliente-servidor**, com **React** no frontend e **Java + Spring Boot** no backend, onde o servidor atua como a única fonte oficial da verdade (autoridade sobre o estado e validação de todas as jogadas).
+O projeto adota arquitetura **cliente-servidor**, com **React** no frontend e **Java + Spring Boot** no backend, onde o servidor atua como a única fonte oficial da verdade (validação de regras, turnos, empates e persistência).
 
 ---
 
 ## 🎯 Objetivos
 
-- Oferecer uma partida fluida e em tempo real entre dois jogadores na mesma rede local.
+- Oferecer partidas fluidas e em tempo real entre dois jogadores (além de modo observador).
 - Manter o **motor de regras** desacoplado de frameworks, APIs REST, WebSocket e banco de dados.
-- Servir como projeto prático full-stack cobrindo React, Java, Spring Boot, WebSocket/STOMP, regras de negócio, testes automatizados e persistência relacional.
+- Servir como projeto full-stack cobrindo React, Java, Spring Boot, WebSocket/STOMP, regras de negócio, testes automatizados e persistência relacional.
 
 ---
 
 ## 🛠️ Stack Tecnológica
 
 ### Frontend
-- **React** (com **JavaScript**, sem TypeScript nesta versão)
+- **React** (JavaScript)
 - **Vite**
 - **Material UI (MUI)**
-- **CSS Modules** (sem Tailwind CSS)
+- **CSS Modules**
 - **React Router**
 - **STOMP.js** + **SockJS Client** (comunicação em tempo real)
 - **Fetch API** (comunicação REST)
 
 ### Backend
-- **Java**
-- **Spring Boot**
+- **Java** + **Spring Boot**
 - **Spring Web** (API REST)
-- **Spring WebSocket + STOMP**
-- **Spring Data JPA / Hibernate** (etapa futura)
+- **Spring WebSocket + STOMP** (com fila privada `/user/queue/errors`)
+- **Spring Data JPA / Hibernate** (`ddl-auto=validate`)
+- **Flyway** (versionamento de esquema SQL)
 - **Bean Validation**
-- **Maven**
-- **JUnit 5** e **Mockito**
+- **Maven**, **JUnit 5** e **Mockito**
 
-### Banco de Dados (etapa futura)
-- **PostgreSQL**
-- **Flyway** (recomendado para versionamento de migrações)
+### Banco de Dados
+- **MySQL** (local) / **TiDB Cloud** (produção)
 
 ---
 
 ## ♟️ Regras do Jogo (Variante Brasileira — 8×8)
 
-- **Tabuleiro:** 8 linhas × 8 colunas (coordenadas iniciando em `0` no backend e no frontend). Apenas as casas escuras são jogáveis.
-- **Disposição inicial:** 12 peças para cada jogador. As peças **claras** iniciam a partida (linhas 5 a 7, movendo-se para cima) e as **escuras** ficam nas linhas 0 a 2 (movendo-se para baixo).
-- **Peça comum (`MAN`):** move-se 1 casa na diagonal para frente; captura para frente e para trás.
-- **Dama (`KING`):** move-se quantas casas livres desejar na diagonal (frente e trás) e captura à distância, podendo parar em qualquer casa livre após a peça capturada.
-- **Captura obrigatória e lei da maioria:** sempre que houver captura disponível, ela é obrigatória. Havendo mais de uma sequência possível, o jogador deve escolher a que captura o **maior número de peças**.
-- **Promoção:** uma peça comum é promovida a dama apenas se **terminar** a jogada na última linha adversária (passar por ela durante uma captura múltipla não promove a peça).
-- **Capturas múltiplas:** peças capturadas são removidas do tabuleiro somente ao final da sequência e não podem ser capturadas duas vezes na mesma jogada.
-- **Fim de jogo:** vence quem capturar todas as peças do oponente ou deixá-lo sem movimentos válidos.
+- **Tabuleiro:** 8×8 (coordenadas iniciando em `0`). Apenas as casas escuras são jogáveis.
+- **Disposição inicial:** 12 peças por jogador. As **claras** iniciam nas linhas 5 a 7 e as **escuras** nas linhas 0 a 2.
+- **Peça comum (`PAWN`):** move-se 1 casa na diagonal para frente; captura para frente e para trás.
+- **Dama (`QUEEN`):** move-se quantas casas livres desejar na diagonal e captura à distância.
+- **Captura obrigatória e lei da maioria:** havendo captura disponível, ela é obrigatória; em múltiplas opções, deve-se escolher a sequência com o **maior número de capturas**.
+- **Promoção:** ocorre apenas se a pedra comum **terminar** a jogada na última linha adversária.
+- **Capturas múltiplas:** peças capturadas são removidas apenas ao final da sequência e não podem ser capturadas duas vezes no mesmo lance.
+- **Fim de jogo:** vence quem deixar o oponente sem jogadas válidas (ou por desistência).
+- **Empates oficiais:**
+  - **Comum acordo:** um jogador solicita empate e o adversário pode aceitar ou recusar.
+  - **Tripla repetição:** mesma posição exata das peças com o mesmo jogador da vez ocorrendo 3 vezes.
+  - **Regra dos 20 lances:** 20 lances de cada lado (40 meios-lances) apenas com damas e sem captura nem movimento de pedra comum.
 
 ---
 
-## 📁 Estrutura Atual do Projeto
+## 📁 Estrutura do Projeto
 
 ```text
 damas-lan/
@@ -70,21 +72,20 @@ damas-lan/
 ## 🚀 Como Executar Localmente (Windows 11 / PowerShell)
 
 ### Pré-requisitos
-- **JDK** (Java 21 LTS ou compatível)
-- **Node.js** (versão LTS) e **npm**
-- **Git**
+- **JDK** compatível com o projeto (`pom.xml`)
+- **Node.js** (LTS) e **npm**
+- **MySQL** em execução localmente
 
 ### 1. Backend (Spring Boot)
 
-Abra um terminal PowerShell em `damas-online\backend\` e execute:
-
 ```powershell
+cd backend
 .\mvnw.cmd spring-boot:run
 ```
 
-O servidor iniciará em `http://localhost:8080`.
+O servidor inicia em `http://localhost:8080`. As migrações do banco são aplicadas automaticamente via Flyway (`V1__create_schema.sql`).
 
-Para executar os testes:
+Para rodar os testes:
 
 ```powershell
 .\mvnw.cmd test
@@ -92,45 +93,44 @@ Para executar os testes:
 
 ### 2. Frontend (React + Vite)
 
-Abra outro terminal PowerShell em `damas-lan\damas-frontend\` e execute:
-
 ```powershell
+cd damas-frontend
 npm install
 npm run dev
 ```
 
-A aplicação estará disponível em `http://localhost:5173`.
+A aplicação ficará disponível em `http://localhost:5173`.
 
-### 3. Jogando pelo celular na rede local (LAN)
+### 3. Jogando na rede local (LAN)
 
-1. Descubra o IP local do computador servidor (no PowerShell, `ipconfig` → Endereço IPv4, ex.: `192.168.0.15`).
-2. No **backend**, libere a origem do frontend na rede local via `CORS_ALLOWED_ORIGINS` (aceita padrões com `*`):
+1. Descubra o IPv4 do computador (no PowerShell: `ipconfig`, ex.: `192.168.0.15`).
+2. No backend, inclua esse IP em `CORS_ALLOWED_ORIGINS`:
 
 ```powershell
 $env:CORS_ALLOWED_ORIGINS="http://localhost:5173,http://192.168.0.15:5173"
 .\mvnw.cmd spring-boot:run
 ```
 
-3. No **frontend**, o `vite.config.js` já expõe o servidor na rede (`server.host = true`) e, por padrão, aponta API/WebSocket para o mesmo host da URL acessada na porta `8080`. Se quiser fixar os endereços explicitamente (ou usar outra porta/domínio), crie `damas-frontend\.env`:
-
-```env
-VITE_API_URL=http://192.168.0.15:8080/api
-VITE_WS_URL=http://192.168.0.15:8080/ws
-```
-
-4. No celular (conectado ao mesmo Wi-Fi), acesse `http://192.168.0.15:5173`. Certifique-se de que o Firewall do Windows permite conexões nas portas `5173` e `8080`.
+3. No celular/outro PC na mesma rede, acesse `http://192.168.0.15:5173`. Libere as portas `5173` e `8080` no Firewall do Windows se necessário.
 
 ---
 
-## 🗺️ Roadmap de Desenvolvimento
+## 🗺️ Roadmap
 
-- [x] **Etapa 1 — Preparação do projeto:** estrutura inicial, templates Spring Boot e React/Vite executando localmente.
-- [ ] **Etapa 2 — Motor do jogo em Java:** modelos base, tabuleiro, regras brasileiras, validação de jogadas e testes unitários (JUnit 5).
-- [ ] **Etapa 3 — Interface React:** página inicial, tabuleiro 8×8, peças, seleção e responsividade com dados simulados.
-- [ ] **Etapa 4 — Integração inicial:** DTOs, endpoints REST e consumo no frontend mantendo o backend como autoridade.
-- [ ] **Etapa 5 — Salas e multiplayer:** código de sala, WebSocket/STOMP, atualização em tempo real e reconexão.
-- [ ] **Etapa 6 — Persistência:** integração com PostgreSQL para histórico de partidas e jogadas.
-- [ ] **Etapa 7 — Testes na rede local e acabamento:** validação em múltiplos dispositivos, ajustes visuais e revisão de segurança.
+- [x] **Etapa 1 — Preparação do projeto**
+- [x] **Etapa 2 — Motor de regras brasileiras em Java e testes unitários**
+- [x] **Etapa 3 — Interface React responsiva com tabuleiro 8×8**
+- [x] **Etapa 4 — API REST e autoridade no servidor**
+- [x] **Etapa 5 — Salas, multiplayer em tempo real (WebSocket/STOMP) e reconexão**
+- [x] **Etapa 6 — Persistência com MySQL/TiDB e migrações Flyway**
+- [x] **Etapa 7 — Regras oficiais de empate e expiração de salas inativas**
+
+---
+
+## ⚠️ Limitações Conhecidas
+
+- O estado ativo das partidas é mantido em memória (adequado para execução em instância única).
+- Links de convite gerados em `localhost` funcionam apenas na mesma máquina; para LAN, acesse o site pelo IP local do servidor.
 
 ---
 

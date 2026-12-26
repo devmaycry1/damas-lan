@@ -14,7 +14,7 @@ import {
 import {useNavigate, useParams} from 'react-router-dom';
 import Board from '../../components/Board/Board';
 import EndGameOverlay from '../../components/EndGameOverlay/EndGameOverlay';
-import {fetchRoom, joinRoom, leaveRoom} from '../../services/api';
+import {fetchRoom, joinRoom, leaveRoom,offerDraw, acceptDraw,declineDraw} from '../../services/api';
 import {createRoomSocket, sendRoomMove} from '../../services/socket';
 import {
     playCaptureSound,
@@ -46,6 +46,22 @@ function getStatusBanner(roomData, session, connected) {
         };
     }
     if (game.status === 'FINISHED') {
+        if (
+            game.endReason === 'DRAW_AGREEMENT' ||
+            game.endReason === 'DRAW_REPETITION' ||
+            game.endReason === 'DRAW_20_MOVES' ||
+            !game.winner
+        ) {
+            const drawReasons = {
+                DRAW_AGREEMENT: 'Partida encerrada por comum acordo.',
+                DRAW_REPETITION: 'Tripla repetição de posição.',
+                DRAW_20_MOVES: 'Regra dos 20 lances de damas sem captura.',
+            };
+            return {
+                title: 'Empate!',
+                subtitle: drawReasons[game.endReason] || 'Partida empatada.',
+            };
+        }
         const winnerLabel = game.winner === 'WHITE' ? 'claras' : 'escuras';
         const reasonText =
             game.endReason === 'FORFEIT'
@@ -232,7 +248,7 @@ function PlayerCard({name, pieceColor, capturedCount, isActive, className}) {
                         aria-label={`${capturedCount} ${capturedCount === 1 ? 'peça capturada' : 'peças capturadas'}`}
                     >
                         {Array.from({length: capturedCount}, (_, idx) => (
-                            <span key={idx} className={capturedCircleClass} />
+                            <span key={idx} className={capturedCircleClass}/>
                         ))}
                     </div>
                     <span className={styles.capturedTextDesktop}>
@@ -344,13 +360,13 @@ function Game() {
                 setAnimState((prev) =>
                     prev
                         ? {
-                              ...prev,
-                              movingPiece: {
-                                  ...prev.movingPiece,
-                                  row: targetPos.row,
-                                  col: targetPos.col,
-                              },
-                          }
+                            ...prev,
+                            movingPiece: {
+                                ...prev.movingPiece,
+                                row: targetPos.row,
+                                col: targetPos.col,
+                            },
+                        }
                         : prev
                 );
                 if (soundEnabledRef.current) {
@@ -369,9 +385,9 @@ function Game() {
             setAnimState((prev) =>
                 prev
                     ? {
-                          ...prev,
-                          capturingSquares: captured,
-                      }
+                        ...prev,
+                        capturingSquares: captured,
+                    }
                     : prev
             );
             if (capturedQueen && soundEnabledRef.current) {
@@ -416,7 +432,35 @@ function Game() {
             setLeaveDialogOpen(true);
             return;
         }
-        performLeave();
+        void performLeave();
+    }
+
+    async function handleOfferDraw() {
+        if (!session?.playerToken || game?.status !== 'IN_PROGRESS') return;
+        try {
+            await offerDraw(normalizedCode, session.playerToken);
+            showToast('Pedido de empate enviado ao adversário.', 'info');
+        } catch (err) {
+            showToast(err.message, 'warning');
+        }
+    }
+
+    async function handleAcceptDraw() {
+        if (!session?.playerToken) return;
+        try {
+            await acceptDraw(normalizedCode, session.playerToken);
+        } catch (err) {
+            showToast(err.message, 'warning');
+        }
+    }
+
+    async function handleDeclineDraw() {
+        if (!session?.playerToken) return;
+        try {
+            await declineDraw(normalizedCode, session.playerToken);
+        } catch (err) {
+            showToast(err.message, 'warning');
+        }
     }
 
     async function handleInviteJoin(event) {
@@ -464,6 +508,63 @@ function Game() {
         disconnectedRef.current = false;
         suppressEndSoundRef.current = false;
 
+        function applyRoomSnapshot(updatedRoom, {isResync = false} = {}) {
+            if (!active || !updatedRoom?.game) return;
+
+            const moveCount = updatedRoom.game.moveCount;
+            const isFinished = updatedRoom.game.status === 'FINISHED';
+            const pendingMove = pendingMoveRef.current;
+
+
+            if (!isFinished && moveCount < latestServerMoveCountRef.current) return;
+            if (!isFinished && !isResync && pendingMove && moveCount <= pendingMove.previousMoveCount) {
+                return;
+            }
+
+            const previousStatus = previousGameStatusRef.current;
+            const suppressEndSound = suppressEndSoundRef.current;
+            suppressEndSoundRef.current = false;
+            previousGameStatusRef.current = updatedRoom.game.status;
+
+            if (
+                previousStatus === 'IN_PROGRESS' &&
+                isFinished &&
+                !suppressEndSound
+            ) {
+                pendingEndSoundRef.current = true;
+            }
+
+            const boardBefore = prevBoardRef.current;
+            latestServerMoveCountRef.current = Math.max(
+                latestServerMoveCountRef.current,
+                moveCount
+            );
+            pendingMoveRef.current = null;
+            prevBoardRef.current = updatedRoom.game.board;
+
+            if (isResync || (isFinished && pendingMove)) {
+                clearAnimationTimers();
+                setAnimState(null);
+                animatedMoveCountRef.current = Math.max(
+                    animatedMoveCountRef.current,
+                    moveCount
+                );
+            } else if (
+                updatedRoom.game.lastMove &&
+                moveCount > animatedMoveCountRef.current
+            ) {
+                animatedMoveCountRef.current = moveCount;
+                runMoveAnimation(
+                    updatedRoom.game.lastMove,
+                    boardBefore,
+                    updatedRoom.game.board
+                );
+            }
+
+            setRoom(updatedRoom);
+            setSelectedSquare(null);
+        }
+
         async function init() {
             setLoading(true);
             setLoadError('');
@@ -492,66 +593,35 @@ function Game() {
             }
         }
 
-        init();
+        void init();
 
         const client = createRoomSocket({
             roomCode: normalizedCode,
-            onConnect: () => {
-                if (hasConnectedRef.current && disconnectedRef.current) {
-                    suppressEndSoundRef.current = true;
-                }
+            onConnect: async () => {
+                const isReconnect = hasConnectedRef.current && disconnectedRef.current;
                 hasConnectedRef.current = true;
                 disconnectedRef.current = false;
                 setConnected(true);
+
+                if (isReconnect) {
+                    suppressEndSoundRef.current = true;
+                    pendingMoveRef.current = null;
+                    try {
+                        const freshRoom = await fetchRoom(normalizedCode);
+                        applyRoomSnapshot(freshRoom, {isResync: true});
+                    } catch {
+                        // mantém o estado atual se o ressincronismo falhar temporariamente
+                    }
+                }
             },
             onDisconnect: () => {
                 disconnectedRef.current = true;
                 setConnected(false);
             },
             onRoomUpdate: (updatedRoom) => {
-                if (!active) return;
-                const moveCount = updatedRoom.game.moveCount;
-                if (moveCount < latestServerMoveCountRef.current) return;
-
-                const previousStatus = previousGameStatusRef.current;
-                const suppressEndSound = suppressEndSoundRef.current;
-                suppressEndSoundRef.current = false;
-                previousGameStatusRef.current = updatedRoom.game.status;
-                if (
-                    previousStatus === 'IN_PROGRESS' &&
-                    updatedRoom.game.status === 'FINISHED' &&
-                    !suppressEndSound
-                ) {
-                    pendingEndSoundRef.current = true;
-                }
-
-                const pendingMove = pendingMoveRef.current;
-                if (pendingMove && moveCount <= pendingMove.previousMoveCount) return;
-
-                const boardBefore = prevBoardRef.current;
-                latestServerMoveCountRef.current = Math.max(
-                    latestServerMoveCountRef.current,
-                    moveCount
-                );
-                pendingMoveRef.current = null;
-                prevBoardRef.current = updatedRoom.game.board;
-
-                if (
-                    updatedRoom.game.lastMove &&
-                    moveCount > animatedMoveCountRef.current
-                ) {
-                    animatedMoveCountRef.current = moveCount;
-                    runMoveAnimation(
-                        updatedRoom.game.lastMove,
-                        boardBefore,
-                        updatedRoom.game.board
-                    );
-                }
-
-                setRoom(updatedRoom);
-                setSelectedSquare(null);
+                applyRoomSnapshot(updatedRoom);
             },
-            onMoveRejected: (errorMsg) => {
+            onMoveRejected: () => {
                 if (!active) return;
                 clearAnimationTimers();
                 setAnimState(null);
@@ -569,9 +639,9 @@ function Game() {
                 }
                 setShakeBoard(true);
                 setTimeout(() => setShakeBoard(false), 380);
-                showToast(errorMsg, 'warning');
             },
             onError: (errorMsg) => {
+                if (!active) return;
                 showToast(errorMsg, 'warning');
             },
         });
@@ -581,11 +651,23 @@ function Game() {
         return () => {
             active = false;
             clearAnimationTimers();
-            client.deactivate();
+            void client.deactivate();
         };
     }, [normalizedCode, clearAnimationTimers, runMoveAnimation]);
 
     const game = room?.game;
+
+    const hasMyDrawOffer =
+        game?.status === 'IN_PROGRESS' &&
+        Boolean(session?.playerToken) &&
+        game.drawOfferedBy === session.playerColor;
+
+    const hasIncomingDrawOffer =
+        game?.status === 'IN_PROGRESS' &&
+        Boolean(session?.playerToken) &&
+        Boolean(game.drawOfferedBy) &&
+        game.drawOfferedBy !== session.playerColor;
+
     const myColor = session?.playerColor || 'WHITE';
     const flipped = session?.playerColor === 'BLACK';
     const isMyTurn =
@@ -597,7 +679,7 @@ function Game() {
         () =>
             Boolean(
                 isMyTurn &&
-                    game?.legalMoves?.some((move) => move.capturedPositions?.length > 0)
+                game?.legalMoves?.some((move) => move.capturedPositions?.length > 0)
             ),
         [game, isMyTurn]
     );
@@ -626,10 +708,10 @@ function Game() {
         if (!game || !isMyTurn) return [];
         const relevantMoves = selectedSquare
             ? game.legalMoves.filter(
-                  (move) =>
-                      move.from.row === selectedSquare.row &&
-                      move.from.col === selectedSquare.col
-              )
+                (move) =>
+                    move.from.row === selectedSquare.row &&
+                    move.from.col === selectedSquare.col
+            )
             : hasMandatoryCapture
                 ? game.legalMoves
                 : [];
@@ -886,7 +968,7 @@ function Game() {
                             aria-live="polite"
                         >
                             {joiningInvite && (
-                                <CircularProgress size={18} color="inherit" aria-hidden="true" />
+                                <CircularProgress size={18} color="inherit" aria-hidden="true"/>
                             )}
                             {joiningInvite ? 'Entrando...' : 'Entrar na partida'}
                         </Button>
@@ -964,17 +1046,28 @@ function Game() {
                         Copiar link de convite
                     </Button>
 
+                    {game.status === 'IN_PROGRESS' && session?.playerToken && (
+                        <Button
+                            variant="outlined"
+                            onClick={handleOfferDraw}
+                            disabled={hasMyDrawOffer || hasIncomingDrawOffer}
+                            className={styles.headerBtn}
+                        >
+                            {hasMyDrawOffer ? 'Empate solicitado...' : 'Pedir empate'}
+                        </Button>
+                    )}
+
                     <div className={styles.legend}>
                         <div className={styles.legendItem}>
-                            <span className={styles.legendPlayable} aria-hidden="true" />
+                            <span className={styles.legendPlayable} aria-hidden="true"/>
                             <span>Pode jogar</span>
                         </div>
                         <div className={styles.legendItem}>
-                            <span className={styles.legendCapturable} aria-hidden="true" />
+                            <span className={styles.legendCapturable} aria-hidden="true"/>
                             <span>Será capturada</span>
                         </div>
                         <div className={styles.legendItem}>
-                            <span className={styles.legendLastMove} aria-hidden="true" />
+                            <span className={styles.legendLastMove} aria-hidden="true"/>
                             <span>Última jogada</span>
                         </div>
                     </div>
@@ -1003,6 +1096,27 @@ function Game() {
                         sx={{color: '#FFFFFF'}}
                     >
                         Sair da sala
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            <Dialog
+                open={Boolean(hasIncomingDrawOffer)}
+                onClose={handleDeclineDraw}
+                aria-labelledby="draw-dialog-title"
+            >
+                <DialogTitle id="draw-dialog-title">Pedido de empate</DialogTitle>
+                <DialogContent>
+                    <DialogContentText>
+                        O adversário propôs empatar a partida. Você aceita?
+                    </DialogContentText>
+                </DialogContent>
+                <DialogActions sx={{px: 3, pb: 2}}>
+                    <Button onClick={handleDeclineDraw} sx={{color: '#2E5E4E'}}>
+                        Recusar
+                    </Button>
+                    <Button onClick={handleAcceptDraw} variant="contained" className={styles.goldBtn}>
+                        Aceitar empate
                     </Button>
                 </DialogActions>
             </Dialog>

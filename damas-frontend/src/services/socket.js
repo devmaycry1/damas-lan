@@ -9,13 +9,13 @@ const DEFAULT_WS_URL =
 const WS_URL = import.meta.env.VITE_WS_URL || DEFAULT_WS_URL;
 
 export function createRoomSocket({
-    roomCode,
-    onRoomUpdate,
-    onMoveRejected,
-    onError,
-    onConnect,
-    onDisconnect,
-}) {
+                                     roomCode,
+                                     onRoomUpdate,
+                                     onMoveRejected,
+                                     onError,
+                                     onConnect,
+                                     onDisconnect,
+                                 }) {
     const normalizedCode = roomCode.trim().toUpperCase();
 
     const client = new Client({
@@ -27,7 +27,7 @@ export function createRoomSocket({
                 onRoomUpdate?.(updatedRoom);
             });
 
-            client.subscribe(`/topic/room/${normalizedCode}/errors`, (message) => {
+            client.subscribe(`/user/queue/errors`, (message) => {
                 const payload = JSON.parse(message.body);
                 const errorMsg = payload.error || 'Jogada inválida.';
                 onMoveRejected?.(errorMsg);

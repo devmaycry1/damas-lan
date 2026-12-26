@@ -8,9 +8,12 @@ import com.damaslan.backend.model.Room;
 import com.damaslan.backend.model.RoomModel;
 import com.damaslan.backend.repository.MoveHistoryRepository;
 import com.damaslan.backend.repository.RoomRepository;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,9 +25,11 @@ import java.util.function.Consumer;
 public class RoomService {
     private static final String CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final int CODE_LENGTH = 6;
+    private static final Duration INACTIVE_ROOM_TTL = Duration.ofHours(2);
 
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
+    private final Map<String, Instant> lastActivity = new ConcurrentHashMap<>();
 
     private final RoomRepository roomRepository;
     private final MoveHistoryRepository moveHistoryRepository;
@@ -43,6 +48,18 @@ public class RoomService {
         this.roomPersistenceService = roomPersistenceService;
     }
 
+    @Scheduled(fixedDelay = 900_000L)
+    public void cleanupInactiveRooms() {
+        Instant cutoff = Instant.now().minus(INACTIVE_ROOM_TTL);
+        lastActivity.entrySet().removeIf(entry -> {
+            if (entry.getValue().isBefore(cutoff)) {
+                rooms.remove(entry.getKey());
+                return true;
+            }
+            return false;
+        });
+    }
+
     public RoomResponse leaveRoom(String rawCode, String playerToken) {
         Room room = getRoomOrThrow(rawCode);
 
@@ -50,11 +67,60 @@ public class RoomService {
             PieceColor leavingColor = room.getColorForToken(playerToken)
                     .orElseThrow(() -> new IllegalArgumentException("Jogador não autorizado nesta sala."));
 
+            if (room.getGame().getStatus() == GameStatus.WAITING) {
+                String code = room.getRoomCode();
+                rooms.remove(code, room);
+                lastActivity.remove(code);
+                roomRepository.deleteById(code);
+                return RoomResponse.publicState(room);
+            }
+
             if (room.getGame().getStatus() == GameStatus.IN_PROGRESS) {
                 room.getGame().forfeit(leavingColor);
                 persistAsync(room, null, null);
             }
 
+            touch(room.getRoomCode());
+            return RoomResponse.publicState(room);
+        }
+    }
+
+    public RoomResponse offerDraw(String rawCode, String playerToken) {
+        Room room = getRoomOrThrow(rawCode);
+
+        synchronized (room) {
+            PieceColor playerColor = room.getColorForToken(playerToken)
+                    .orElseThrow(() -> new IllegalArgumentException("Jogador não autorizado nesta sala."));
+
+            room.getGame().offerDraw(playerColor);
+            touch(room.getRoomCode());
+            return RoomResponse.publicState(room);
+        }
+    }
+
+    public RoomResponse acceptDraw(String rawCode, String playerToken) {
+        Room room = getRoomOrThrow(rawCode);
+
+        synchronized (room) {
+            PieceColor playerColor = room.getColorForToken(playerToken)
+                    .orElseThrow(() -> new IllegalArgumentException("Jogador não autorizado nesta sala."));
+
+            room.getGame().acceptDraw(playerColor);
+            persistAsync(room, null, null);
+            touch(room.getRoomCode());
+            return RoomResponse.publicState(room);
+        }
+    }
+
+    public RoomResponse declineDraw(String rawCode, String playerToken) {
+        Room room = getRoomOrThrow(rawCode);
+
+        synchronized (room) {
+            PieceColor playerColor = room.getColorForToken(playerToken)
+                    .orElseThrow(() -> new IllegalArgumentException("Jogador não autorizado nesta sala."));
+
+            room.getGame().declineDraw(playerColor);
+            touch(room.getRoomCode());
             return RoomResponse.publicState(room);
         }
     }
@@ -67,6 +133,7 @@ public class RoomService {
         Room room = new Room(roomCode, playerToken, safeName);
         roomPersistenceService.persistInitial(createSnapshot(room, null, null));
         rooms.put(roomCode, room);
+        touch(roomCode);
 
         return RoomResponse.forPlayer(room, PieceColor.WHITE, playerToken);
     }
@@ -82,6 +149,7 @@ public class RoomService {
             String safeName = normalizeNickname(nickname, "Jogador 2");
             room.joinAsBlack(playerToken, safeName);
             persistAsync(room, null, null);
+            touch(room.getRoomCode());
 
             return RoomResponse.forPlayer(room, PieceColor.BLACK, playerToken);
         }
@@ -90,6 +158,7 @@ public class RoomService {
     public RoomResponse getRoomState(String rawCode) {
         Room room = getRoomOrThrow(rawCode);
         synchronized (room) {
+            touch(room.getRoomCode());
             return RoomResponse.publicState(room);
         }
     }
@@ -113,6 +182,7 @@ public class RoomService {
             }
 
             Move move = room.getGame().applyMove(request.from().toPosition(), request.to().toPosition());
+            touch(room.getRoomCode());
 
             RoomResponse response = RoomResponse.publicState(room);
             broadcast.accept(response);
@@ -129,7 +199,13 @@ public class RoomService {
 
     private Room getRoomOrThrow(String rawCode) {
         String code = normalizeCode(rawCode);
-        return rooms.computeIfAbsent(code, this::loadRoomFromDatabase);
+        Room room = rooms.computeIfAbsent(code, this::loadRoomFromDatabase);
+        touch(code);
+        return room;
+    }
+
+    private void touch(String roomCode) {
+        lastActivity.put(roomCode, Instant.now());
     }
 
     private Room loadRoomFromDatabase(String code) {
@@ -158,7 +234,10 @@ public class RoomService {
     private void queuePersistence(Room room, RoomPersistenceService.RoomSnapshot snapshot) {
         CompletableFuture<Void> persistence = roomPersistenceService.persistAsync(snapshot);
         if (snapshot.status() == GameStatus.FINISHED) {
-            persistence.thenRun(() -> rooms.remove(snapshot.roomCode(), room));
+            persistence.thenRun(() -> {
+                rooms.remove(snapshot.roomCode(), room);
+                lastActivity.remove(snapshot.roomCode());
+            });
         }
     }
 
@@ -171,13 +250,13 @@ public class RoomService {
         RoomPersistenceService.MoveSnapshot moveSnapshot = move == null
                 ? null
                 : new RoomPersistenceService.MoveSnapshot(
-                        playerColor,
-                        move.getFrom().row(),
-                        move.getFrom().col(),
-                        move.getTo().row(),
-                        move.getTo().col(),
-                        move.getCapturedPositions().size()
-                );
+                playerColor,
+                move.getFrom().row(),
+                move.getFrom().col(),
+                move.getTo().row(),
+                move.getTo().col(),
+                move.getCapturedPositions().size()
+        );
 
         return new RoomPersistenceService.RoomSnapshot(
                 room.getRoomCode(),

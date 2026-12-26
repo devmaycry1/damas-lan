@@ -4,13 +4,16 @@ import com.damaslan.backend.dto.RoomMoveRequest;
 import com.damaslan.backend.service.RoomService;
 import jakarta.validation.Valid;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
+import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
+import org.springframework.messaging.handler.annotation.support.MethodArgumentNotValidException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.stereotype.Controller;
 
+import java.security.Principal;
 import java.util.Map;
-import java.util.Optional;
 
 @Controller
 public class GameWebSocketController {
@@ -25,7 +28,8 @@ public class GameWebSocketController {
     @MessageMapping("/room/{roomCode}/move")
     public void handleMove(
             @DestinationVariable String roomCode,
-            @Valid @Payload RoomMoveRequest request
+            @Valid @Payload RoomMoveRequest request,
+            Principal principal
     ) {
         String normalizedCode = roomCode.trim().toUpperCase();
         try {
@@ -38,10 +42,28 @@ public class GameWebSocketController {
                     )
             );
         } catch (IllegalArgumentException | IllegalStateException ex) {
-            messagingTemplate.convertAndSend(
-                    "/topic/room/" + normalizedCode + "/errors",
-                    Optional.of(Map.of("error", ex.getMessage()))
-            );
+            if (principal != null) {
+                messagingTemplate.convertAndSendToUser(
+                        principal.getName(),
+                        "/queue/errors",
+                        Map.of("error", ex.getMessage())
+                );
+            }
         }
+    }
+
+    @MessageExceptionHandler(MethodArgumentNotValidException.class)
+    @SendToUser("/queue/errors")
+    public Map<String, String> handleValidationException(MethodArgumentNotValidException ex) {
+        String message = ex.getBindingResult() != null && ex.getBindingResult().hasFieldErrors()
+                ? ex.getBindingResult().getFieldErrors().get(0).getDefaultMessage()
+                : "Dados da jogada inválidos.";
+        return Map.of("error", message != null ? message : "Dados da jogada inválidos.");
+    }
+
+    @MessageExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
+    @SendToUser("/queue/errors")
+    public Map<String, String> handleBusinessException(RuntimeException ex) {
+        return Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Jogada inválida.");
     }
 }

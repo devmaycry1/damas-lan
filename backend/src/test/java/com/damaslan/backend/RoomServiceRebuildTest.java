@@ -20,9 +20,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 class RoomServiceRebuildTest {
@@ -51,8 +57,37 @@ class RoomServiceRebuildTest {
         );
     }
 
+    private void awaitCondition(BooleanSupplier condition, Duration timeout, String message) {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        try {
+            scheduler.scheduleAtFixedRate(() -> {
+                try {
+                    if (condition.getAsBoolean()) {
+                        latch.countDown();
+                    }
+                } catch (Throwable t) {
+                    error.set(t);
+                    latch.countDown();
+                }
+            }, 0, 25, TimeUnit.MILLISECONDS);
+
+            boolean completed = latch.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (error.get() != null) {
+                throw new AssertionError(message, error.get());
+            }
+            assertTrue(completed, message);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            fail("Interrupted while waiting: " + message);
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
     @Test
-    void shouldRestoreWinnerMoveCountAndForfeitReasonWhenReloadingFinishedRoom() throws InterruptedException {
+    void shouldRestoreWinnerMoveCountAndForfeitReasonWhenReloadingFinishedRoom() {
         RoomResponse created = roomService.createRoom("Alice");
         String roomCode = created.roomCode();
         RoomResponse joined = roomService.joinRoom(roomCode, "Bob");
@@ -60,11 +95,19 @@ class RoomServiceRebuildTest {
         roomService.applyMove(
                 roomCode,
                 new RoomMoveRequest(created.playerToken(), new PositionDto(5, 0), new PositionDto(4, 1)),
-                ignored -> {}
+                ignored -> {
+                }
         );
         roomService.leaveRoom(roomCode, joined.playerToken());
 
-        Thread.sleep(300);
+        awaitCondition(
+                () -> moveHistoryRepository.countByRoomCode(roomCode) == 1
+                        && roomRepository.findById(roomCode)
+                        .map(r -> r.getStatus() == GameStatus.FINISHED)
+                        .orElse(false),
+                Duration.ofSeconds(3),
+                "Room finished state and move history should be persisted"
+        );
 
         RoomResponse reloaded = newRestartedService().getRoomState(roomCode);
 
@@ -75,7 +118,7 @@ class RoomServiceRebuildTest {
     }
 
     @Test
-    void shouldRestoreMoveCountForInProgressRoomAndContinueIncrementing() throws InterruptedException {
+    void shouldRestoreMoveCountForInProgressRoomAndContinueIncrementing() {
         RoomResponse created = roomService.createRoom("Alice");
         String roomCode = created.roomCode();
         RoomResponse joined = roomService.joinRoom(roomCode, "Bob");
@@ -83,15 +126,21 @@ class RoomServiceRebuildTest {
         roomService.applyMove(
                 roomCode,
                 new RoomMoveRequest(created.playerToken(), new PositionDto(5, 0), new PositionDto(4, 1)),
-                ignored -> {}
+                ignored -> {
+                }
         );
         roomService.applyMove(
                 roomCode,
                 new RoomMoveRequest(joined.playerToken(), new PositionDto(2, 1), new PositionDto(3, 2)),
-                ignored -> {}
+                ignored -> {
+                }
         );
 
-        Thread.sleep(300);
+        awaitCondition(
+                () -> moveHistoryRepository.countByRoomCode(roomCode) == 2,
+                Duration.ofSeconds(3),
+                "Both moves should be persisted"
+        );
 
         RoomService restarted = newRestartedService();
         RoomResponse reloaded = restarted.getRoomState(roomCode);
@@ -110,7 +159,7 @@ class RoomServiceRebuildTest {
     }
 
     @Test
-    void shouldPersistAndRestoreNoMovesEndReason() throws InterruptedException {
+    void shouldPersistAndRestoreNoMovesEndReason() {
         Board board = new Board();
         board.setPiece(new Position(4, 3), new Piece(PieceColor.WHITE, PieceType.PAWN));
         board.setPiece(new Position(3, 4), new Piece(PieceColor.BLACK, PieceType.PAWN));
@@ -137,7 +186,14 @@ class RoomServiceRebuildTest {
         assertEquals(PieceColor.WHITE, broadcast[0].game().winner());
         assertEquals(GameEndReason.NO_MOVES, broadcast[0].game().endReason());
 
-        Thread.sleep(300);
+        awaitCondition(
+                () -> moveHistoryRepository.countByRoomCode("NOMOV1") == 1
+                        && roomRepository.findById("NOMOV1")
+                        .map(r -> r.getEndReason() == GameEndReason.NO_MOVES)
+                        .orElse(false),
+                Duration.ofSeconds(3),
+                "NO_MOVES end reason and move history should be persisted"
+        );
 
         RoomResponse reloaded = newRestartedService().getRoomState("NOMOV1");
         assertEquals(GameStatus.FINISHED, reloaded.game().status());
@@ -179,7 +235,7 @@ class RoomServiceRebuildTest {
         assertEquals(new PositionDto(4, 3), broadcast[0].game().lastMove().from());
         assertEquals(new PositionDto(2, 5), broadcast[0].game().lastMove().to());
         assertEquals(2, broadcast[0].game().lastMove().path().size());
-        assertEquals(new PositionDto(3, 4), broadcast[0].game().lastMove().capturedPositions().get(0));
+        assertEquals(new PositionDto(3, 4), broadcast[0].game().lastMove().capturedPositions().getFirst());
     }
 }
 

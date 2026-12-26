@@ -10,6 +10,7 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/rooms")
@@ -30,11 +31,44 @@ public class RoomController {
     @PostMapping("/{roomCode}/leave")
     public RoomResponse leaveRoom(
             @PathVariable String roomCode,
-            @RequestBody java.util.Map<String, String> body
+            @RequestBody Map<String, String> body
     ) {
         String playerToken = body.get("playerToken");
         RoomResponse updatedRoom = roomService.leaveRoom(roomCode, playerToken);
 
+        messagingTemplate.convertAndSend("/topic/room/" + updatedRoom.roomCode(), updatedRoom);
+        return updatedRoom;
+    }
+
+    @PostMapping("/{roomCode}/draw/offer")
+    public RoomResponse offerDraw(
+            @PathVariable String roomCode,
+            @RequestBody Map<String, String> body
+    ) {
+        String playerToken = body.get("playerToken");
+        RoomResponse updatedRoom = roomService.offerDraw(roomCode, playerToken);
+        messagingTemplate.convertAndSend("/topic/room/" + updatedRoom.roomCode(), updatedRoom);
+        return updatedRoom;
+    }
+
+    @PostMapping("/{roomCode}/draw/accept")
+    public RoomResponse acceptDraw(
+            @PathVariable String roomCode,
+            @RequestBody Map<String, String> body
+    ) {
+        String playerToken = body.get("playerToken");
+        RoomResponse updatedRoom = roomService.acceptDraw(roomCode, playerToken);
+        messagingTemplate.convertAndSend("/topic/room/" + updatedRoom.roomCode(), updatedRoom);
+        return updatedRoom;
+    }
+
+    @PostMapping("/{roomCode}/draw/decline")
+    public RoomResponse declineDraw(
+            @PathVariable String roomCode,
+            @RequestBody Map<String, String> body
+    ) {
+        String playerToken = body.get("playerToken");
+        RoomResponse updatedRoom = roomService.declineDraw(roomCode, playerToken);
         messagingTemplate.convertAndSend("/topic/room/" + updatedRoom.roomCode(), updatedRoom);
         return updatedRoom;
     }
@@ -53,7 +87,6 @@ public class RoomController {
         String nickname = request != null ? request.nickname() : null;
         RoomResponse response = roomService.joinRoom(roomCode, nickname);
 
-        // Notifica o criador da sala em tempo real que o segundo jogador entrou
         RoomResponse publicState = roomService.getRoomState(response.roomCode());
         messagingTemplate.convertAndSend("/topic/room/" + response.roomCode(), publicState);
 

@@ -13,41 +13,58 @@ const CONFETTI_ITEMS = Array.from({length: 18}, (_, index) => {
 });
 
 function EndGameOverlay({
-    winner,
-    endReason,
-    playerColor,
-    moveCount,
-    capturesCount,
-    queensCount,
-    onBackHome,
-}) {
+                            winner,
+                            endReason,
+                            playerColor,
+                            moveCount,
+                            capturesCount,
+                            queensCount,
+                            onBackHome,
+                        }) {
+    const isDraw =
+        endReason === 'DRAW_AGREEMENT' ||
+        endReason === 'DRAW_REPETITION' ||
+        endReason === 'DRAW_20_MOVES' ||
+        !winner;
+
     const isPlayer = Boolean(playerColor);
-    const isWinner = isPlayer && playerColor === winner;
-    const isLoser = isPlayer && playerColor !== winner;
+    const isWinner = !isDraw && isPlayer && playerColor === winner;
+    const isLoser = !isDraw && isPlayer && playerColor !== winner;
+    const useDiscreetStyle = isLoser || isDraw;
 
     const winnerLabel = winner === 'WHITE' ? 'claras' : 'escuras';
-    const title = isPlayer
-        ? isWinner
-            ? 'Você venceu!'
-            : 'Você perdeu'
-        : `Vitória das ${winnerLabel}!`;
+    const title = isDraw
+        ? 'Empate!'
+        : isPlayer
+            ? isWinner
+                ? 'Você venceu!'
+                : 'Você perdeu'
+            : `Vitória das ${winnerLabel}!`;
 
-    const reasonText =
-        endReason === 'FORFEIT'
-            ? isLoser
-                ? 'Você encerrou a partida por desistência.'
-                : isPlayer
-                    ? 'O adversário desistiu da partida.'
-                    : `As ${winner === 'WHITE' ? 'escuras' : 'claras'} desistiram.`
-            : isLoser
-                ? 'Você ficou sem jogadas.'
-                : isPlayer
-                    ? 'O adversário ficou sem jogadas.'
-                    : `As ${winner === 'WHITE' ? 'escuras' : 'claras'} ficaram sem jogadas.`;
+    let reasonText;
+    if (endReason === 'DRAW_AGREEMENT') {
+        reasonText = 'Partida empatada por comum acordo.';
+    } else if (endReason === 'DRAW_REPETITION') {
+        reasonText = 'Empate por tripla repetição de posição.';
+    } else if (endReason === 'DRAW_20_MOVES') {
+        reasonText = 'Empate pela regra dos 20 lances de damas sem captura.';
+    } else if (endReason === 'FORFEIT') {
+        reasonText = isLoser
+            ? 'Você encerrou a partida por desistência.'
+            : isPlayer
+                ? 'O adversário desistiu da partida.'
+                : `As ${winner === 'WHITE' ? 'escuras' : 'claras'} desistiram.`;
+    } else {
+        reasonText = isLoser
+            ? 'Você ficou sem jogadas.'
+            : isPlayer
+                ? 'O adversário ficou sem jogadas.'
+                : `As ${winner === 'WHITE' ? 'escuras' : 'claras'} ficaram sem jogadas.`;
+    }
 
     return (
         <div className={styles.backdrop}>
-            {!isLoser &&
+            {!useDiscreetStyle &&
                 CONFETTI_ITEMS.map((item, idx) => (
                     <span
                         key={idx}
@@ -66,17 +83,17 @@ function EndGameOverlay({
             <div
                 role="dialog"
                 aria-label="Resultado da partida"
-                className={`${styles.dialog} ${isLoser ? styles.dialogDiscreet : ''}`}
+                className={`${styles.dialog} ${useDiscreetStyle ? styles.dialogDiscreet : ''}`}
             >
                 <div
                     aria-hidden="true"
-                    className={`${styles.medallion} ${isLoser ? styles.medallionDiscreet : ''}`}
+                    className={`${styles.medallion} ${useDiscreetStyle ? styles.medallionDiscreet : ''}`}
                 >
-                    ♛
+                    {isDraw ? '=' : '♛'}
                 </div>
 
-                <div className={`${styles.card} ${isLoser ? styles.cardDiscreet : ''}`}>
-                    <div className={`${styles.ribbon} ${isLoser ? styles.ribbonDiscreet : ''}`}>
+                <div className={`${styles.card} ${useDiscreetStyle ? styles.cardDiscreet : ''}`}>
+                    <div className={`${styles.ribbon} ${useDiscreetStyle ? styles.ribbonDiscreet : ''}`}>
                         <h2 className={styles.title}>{title}</h2>
                     </div>
 

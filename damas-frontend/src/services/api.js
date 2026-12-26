@@ -49,3 +49,24 @@ export function leaveRoom(roomCode, playerToken) {
 export function fetchRoom(roomCode) {
     return request(`/rooms/${roomCode.trim().toUpperCase()}`);
 }
+
+export function offerDraw(roomCode, playerToken) {
+    return request(`/rooms/${roomCode.trim().toUpperCase()}/draw/offer`, {
+        method: 'POST',
+        body: JSON.stringify({playerToken}),
+    });
+}
+
+export function acceptDraw(roomCode, playerToken) {
+    return request(`/rooms/${roomCode.trim().toUpperCase()}/draw/accept`, {
+        method: 'POST',
+        body: JSON.stringify({playerToken}),
+    });
+}
+
+export function declineDraw(roomCode, playerToken) {
+    return request(`/rooms/${roomCode.trim().toUpperCase()}/draw/decline`, {
+        method: 'POST',
+        body: JSON.stringify({playerToken}),
+    });
+}

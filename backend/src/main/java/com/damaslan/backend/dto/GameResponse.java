@@ -12,7 +12,9 @@ public record GameResponse(
         GameEndReason endReason,
         MoveDto lastMove,
         List<MoveDto> legalMoves,
-        int moveCount
+        int moveCount,
+        PieceColor drawOfferedBy,
+        int queenOnlyPliesWithoutCapture
 ) {
     public static GameResponse from(Game game) {
         Board domainBoard = game.getBoard();
@@ -41,7 +43,9 @@ public record GameResponse(
                 game.getEndReason(),
                 lastMove,
                 legalMoves,
-                game.getMoveCount()
+                game.getMoveCount(),
+                game.getDrawOfferedBy(),
+                game.getQueenOnlyPliesWithoutCapture()
         );
     }
 }
