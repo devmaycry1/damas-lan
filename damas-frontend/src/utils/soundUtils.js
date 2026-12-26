@@ -86,6 +86,14 @@ export function playDefeatSound() {
     ]);
 }
 
+export function playDrawSound() {
+    playSequence([
+        {frequency: 392, duration: 0.16},
+        {frequency: 440, duration: 0.16},
+        {frequency: 392, duration: 0.32},
+    ]);
+}
+
 export function prefersReducedMotion() {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;

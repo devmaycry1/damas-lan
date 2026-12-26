@@ -14,11 +14,12 @@ import {
 import {useNavigate, useParams} from 'react-router-dom';
 import Board from '../../components/Board/Board';
 import EndGameOverlay from '../../components/EndGameOverlay/EndGameOverlay';
-import {fetchRoom, joinRoom, leaveRoom,offerDraw, acceptDraw,declineDraw} from '../../services/api';
+import {fetchRoom, joinRoom, leaveRoom, offerDraw, acceptDraw, declineDraw} from '../../services/api';
 import {createRoomSocket, sendRoomMove} from '../../services/socket';
 import {
     playCaptureSound,
     playDefeatSound,
+    playDrawSound,
     playMoveSound,
     playPromotionSound,
     playQueenCaptureSound,
@@ -862,11 +863,19 @@ function Game() {
         const timer = setTimeout(() => {
             pendingEndSoundRef.current = false;
             if (!session?.playerToken || !soundEnabledRef.current) return;
-            if (session.playerColor === game.winner) playVictorySound();
+
+            const isDraw =
+                game?.endReason === 'DRAW_AGREEMENT' ||
+                game?.endReason === 'DRAW_REPETITION' ||
+                game?.endReason === 'DRAW_20_MOVES' ||
+                !game?.winner;
+
+            if (isDraw) playDrawSound();
+            else if (session.playerColor === game.winner) playVictorySound();
             else playDefeatSound();
         }, 950);
         return () => clearTimeout(timer);
-    }, [showEndOverlay, game?.winner, session?.playerColor, session?.playerToken]);
+    }, [showEndOverlay, game?.winner, game?.endReason, session?.playerColor, session?.playerToken]);
 
     const statsColor = session?.playerColor || game?.winner || 'WHITE';
     const endOverlayCaptures = statsColor === 'WHITE' ? whiteCaptured : blackCaptured;
