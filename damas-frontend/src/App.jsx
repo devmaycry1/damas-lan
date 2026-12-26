@@ -1,15 +1,18 @@
-import {BrowserRouter, Navigate, Route, Routes} from 'react-router-dom';
-import Home from './pages/Home/Home';
-import Game from './pages/Game/Game';
+import {BrowserRouter, Route, Routes} from 'react-router-dom';
+import {lazy, Suspense} from 'react';
+
+const Home = lazy(() => import('./pages/Home/Home'));
+const Game = lazy(() => import('./pages/Game/Game'));
 
 function App() {
     return (
         <BrowserRouter>
-            <Routes>
-                <Route path="/" element={<Home/>}/>
-                <Route path="/room/:roomCode" element={<Game/>}/>
-                <Route path="*" element={<Navigate to="/" replace/>}/>
-            </Routes>
+            <Suspense fallback={<div style={{padding: 24, textAlign: 'center'}}>Carregando...</div>}>
+                <Routes>
+                    <Route path="/" element={<Home />} />
+                    <Route path="/room/:roomCode" element={<Game />} />
+                </Routes>
+            </Suspense>
         </BrowserRouter>
     );
 }
